@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light only">
+  <meta name="theme-color" content="#4f46e5">
+  <title>멀티포스트 스튜디오 v1.0</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234f46e5'/%3E%3Cstop offset='1' stop-color='%237c3aed'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M24 18l22 14-22 14z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">본문으로 건너뛰기</a>
+
+  <!-- ───────────────────────── Header ───────────────────────── -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M8 5.5v13l11-6.5-11-6.5z" fill="#fff"/><rect x="3" y="4" width="2.4" height="16" rx="1.2" fill="#fff" opacity=".55"/></svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-line">
+            <h1 data-i18n="appTitle">멀티포스트 스튜디오</h1>
+            <span class="ver">v1.0</span>
+          </div>
+          <p data-i18n="appSub">숏폼 하나로 5개 플랫폼</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span class="mode-pill"><i aria-hidden="true"></i><span data-i18n="modePill">로컬 모드 · 외부 전송 없음</span></span>
+        <div class="lang-toggle" role="group" aria-label="Language / 언어">
+          <button type="button" class="lang-btn" data-lang="ko">한국어</button>
+          <button type="button" class="lang-btn" data-lang="en">EN</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ───────────────────────── Desktop tabs ───────────────────────── -->
+  <nav class="tabs" aria-label="Sections">
+    <button type="button" class="tab-btn" data-tab="studio">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5l5 2.5-5 2.5z" fill="currentColor" stroke="none"/></svg>
+      <span data-i18n="tabStudio">스튜디오</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="calendar">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+      <span data-i18n="tabCalendar">발행 캘린더</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="api">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 7l4 4-4 4M10 17l-4-4 4-4M13 5l-2 14"/></svg>
+      <span data-i18n="tabApi">API 연동</span>
+    </button>
+  </nav>
+
+  <main class="main" id="main">
+    <!-- ═══════════════════════ TAB: STUDIO ═══════════════════════ -->
+    <section class="tab-panel" data-panel="studio" aria-label="Studio">
+
+      <!-- 1. Upload & diagnostics -->
+      <div class="card" id="card-upload">
+        <div class="card-head">
+          <span class="step-no">1</span>
+          <div>
+            <h2 data-i18n="secUploadTitle">영상 업로드 &amp; 규격 진단</h2>
+            <p class="card-sub" data-i18n="secUploadSub">파일은 이 브라우저 안에서만 읽습니다. 서버로 전송되지 않아요.</p>
+          </div>
+        </div>
+
+        <div class="upload-top">
+          <div class="video-box" id="videoBox">
+            <video id="videoPreview" muted loop playsinline preload="metadata"></video>
+            <div class="video-empty" id="videoEmpty">
+              <span aria-hidden="true">🎬</span>
+              <p data-i18n="srcNone">영상 없음</p>
+            </div>
+            <span class="src-badge" id="videoSrcBadge" hidden></span>
+            <div class="video-name" id="videoName" hidden></div>
+          </div>
+
+          <div class="upload-side">
+            <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Upload video">
+              <div class="dz-icon" aria-hidden="true">⬆</div>
+              <strong data-i18n="dropTitle">영상을 끌어다 놓거나 눌러서 선택</strong>
+              <span class="dz-sub" data-i18n="dropSub">MP4 · MOV · WebM</span>
+              <input type="file" id="fileInput" accept="video/mp4,video/quicktime,video/webm,video/*" hidden>
+            </div>
+
+            <div class="presets">
+              <span class="presets-label" data-i18n="presetsLabel">샘플 프리셋으로 바로 체험</span>
+              <div class="preset-row" id="presetRow">
+                <button type="button" class="preset-btn" data-preset="yonggungsa"><span data-i18n="presetYonggungsa">🪷 용궁사 소원 연등</span></button>
+                <button type="button" class="preset-btn" data-preset="bokchae"><span data-i18n="presetBokchae">🍀 복채로또 5조합</span></button>
+                <button type="button" class="preset-btn" data-preset="harudam"><span data-i18n="presetHarudam">📝 하루담 음성일기</span></button>
+              </div>
+            </div>
+
+            <div class="stats" id="statsGrid">
+              <div class="stat"><span class="stat-l" data-i18n="metaRes">해상도</span><span class="stat-v" id="statRes">–</span></div>
+              <div class="stat"><span class="stat-l" data-i18n="metaDur">길이</span><span class="stat-v" id="statDur">–</span></div>
+              <div class="stat"><span class="stat-l" data-i18n="metaSize">용량</span><span class="stat-v" id="statSize">–</span></div>
+              <div class="stat"><span class="stat-l" data-i18n="metaRatio">비율</span><span class="stat-v" id="statRatio">–</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="diag" id="diagBox">
+          <div class="diag-head">
+            <h3 data-i18n="diagTitle">5개 플랫폼 규격 자동 진단</h3>
+            <span class="diag-note" data-i18n="diagNote">기준: 세로 9:16 권장 · 공개 규격(플랫폼 정책에 따라 달라질 수 있음)</span>
+          </div>
+          <p class="diag-empty" id="diagEmpty" data-i18n="diagEmpty">영상을 올리거나 샘플을 불러오면 5개 플랫폼 규격을 자동으로 진단해 드려요.</p>
+          <div class="diag-list" id="diagList" hidden></div>
+        </div>
+      </div>
+
+      <!-- 2. Source copy → 5 platforms -->
+      <div class="card" id="card-input">
+        <div class="card-head">
+          <span class="step-no">2</span>
+          <div>
+            <h2 data-i18n="secInputTitle">원본 내용 → 5개 플랫폼 자동 변환</h2>
+            <p class="card-sub" data-i18n="secInputSub">한 번만 입력하면 플랫폼 규격에 맞게 문구를 다듬어 드려요.</p>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="inTitle" data-i18n="fTitle">원본 제목</label>
+            <input id="inTitle" type="text" maxlength="200" autocomplete="off" data-i18n-placeholder="fTitlePh" placeholder="예: 소원 연등 띄우는 밤의 용궁사">
+          </div>
+          <div class="field">
+            <label for="inDesc" data-i18n="fDesc">핵심 설명</label>
+            <textarea id="inDesc" rows="3" data-i18n-placeholder="fDescPh" placeholder="영상에서 전하고 싶은 내용을 2~3문장으로 적어 주세요."></textarea>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="inLink" data-i18n="fLink">콜투액션 링크</label>
+              <input id="inLink" type="url" inputmode="url" autocomplete="off" data-i18n-placeholder="fLinkPh" placeholder="https://play.google.com/...">
+            </div>
+            <div class="field">
+              <span class="label" data-i18n="fBrand">브랜드 태그</span>
+              <div class="brand-row" id="brandRow" role="group" aria-label="Brand tag">
+                <button type="button" class="chip-btn" data-brand="yonggungsa"><span data-i18n="brandYonggungsa">용궁사</span></button>
+                <button type="button" class="chip-btn" data-brand="bokchae"><span data-i18n="brandBokchae">복채로또</span></button>
+                <button type="button" class="chip-btn" data-brand="harudam"><span data-i18n="brandHarudam">하루담</span></button>
+                <button type="button" class="chip-btn" data-brand="custom"><span data-i18n="brandCustom">직접입력</span></button>
+              </div>
+              <input id="inCustomBrand" class="custom-brand" type="text" maxlength="24" autocomplete="off" data-i18n-placeholder="fCustomBrandPh" placeholder="예: 원철프로그램연구소" hidden>
+            </div>
+          </div>
+        </div>
+
+        <div class="banned-box clean" id="bannedBox" role="status" aria-live="polite"></div>
+
+        <button class="btn-primary btn-convert" id="btnConvert" type="button"><span data-i18n="btnConvert">✨ 5개 플랫폼 자동 변환</span></button>
+      </div>
+
+      <!-- 3. Platform editors -->
+      <div class="card" id="card-editors">
+        <div class="card-head">
+          <span class="step-no">3</span>
+          <div>
+            <h2 data-i18n="secEditTitle">플랫폼별 문구 다듬기</h2>
+            <p class="card-sub" data-i18n="secEditSub">실시간 글자수를 보며 직접 고칠 수 있어요. 수정 내용은 미리보기와 내보내기에 바로 반영됩니다.</p>
+          </div>
+        </div>
+        <p class="edit-empty" id="editEmpty" data-i18n="editEmpty">위에서 '5개 플랫폼 자동 변환'을 누르면 플랫폼별 문구가 여기에 채워집니다.</p>
+        <div class="editor-grid" id="editorGrid" hidden></div>
+      </div>
+
+      <!-- 4. Previews & publish hub -->
+      <div class="card" id="card-hub">
+        <div class="card-head">
+          <span class="step-no">4</span>
+          <div>
+            <h2 data-i18n="secHubTitle">5개 플랫폼 미리보기 &amp; 원클릭 발행</h2>
+            <p class="card-sub" data-i18n="secHubSub">토글로 켜 둔 플랫폼만 예약·내보내기에 포함됩니다.</p>
+          </div>
+        </div>
+
+        <div class="preview-grid" id="previewGrid"></div>
+        <p class="hub-empty" id="hubEmpty" data-i18n="noCaption">아직 문구가 없어요. 먼저 자동 변환을 눌러 주세요.</p>
+
+        <div class="subcard" id="schedBox">
+          <div class="subcard-head">
+            <h3 data-i18n="schedTitle">일괄 예약 · 시뮬레이션 등록</h3>
+            <p data-i18n="schedSub">지금은 실제 업로드 없이 예약 큐(캘린더)에 저장합니다. API 키를 연결하면 api-server가 예약 시각에 자동 게시로 전환합니다.</p>
+          </div>
+          <div class="sched-grid">
+            <div class="field">
+              <label for="schedDate" data-i18n="fDate">발행 날짜</label>
+              <input id="schedDate" type="date">
+            </div>
+            <div class="field">
+              <label for="schedTime" data-i18n="fTime">시간</label>
+              <input id="schedTime" type="time">
+            </div>
+            <div class="field">
+              <label for="schedStatus" data-i18n="fStatus">상태</label>
+              <select id="schedStatus">
+                <option value="scheduled" data-i18n="stScheduled">예약됨</option>
+                <option value="draft" data-i18n="stDraft">초안</option>
+                <option value="api_pending" data-i18n="stApiPending">API 연동 대기</option>
+              </select>
+            </div>
+          </div>
+          <button class="btn-primary btn-queue" id="btnQueue" type="button"></button>
+        </div>
+
+        <div class="export-row">
+          <div>
+            <h3 data-i18n="exportTitle">발행 패키지 내보내기</h3>
+            <p data-i18n="exportSub">5개 플랫폼 문구 전체를 파일 하나로 저장합니다.</p>
+          </div>
+          <div class="export-btns">
+            <button type="button" class="btn-secondary" id="btnExportJson">⬇ post-pack.json</button>
+            <button type="button" class="btn-secondary" id="btnExportTxt">⬇ post-pack.txt</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════ TAB: CALENDAR ═══════════════════════ -->
+    <section class="tab-panel" data-panel="calendar" aria-label="Calendar" hidden>
+      <div class="card cal-card">
+        <div class="card-head">
+          <span class="step-no">🗓</span>
+          <div>
+            <h2 data-i18n="calTitle">발행 캘린더 · 예약 큐</h2>
+            <p class="card-sub" data-i18n="calSub">예약은 이 브라우저(localStorage)에 저장됩니다.</p>
+          </div>
+        </div>
+
+        <div class="cal-summary" id="calSummary"></div>
+
+        <div class="cal-toolbar">
+          <div class="seg" id="calViewSeg" role="group" aria-label="Calendar view">
+            <button type="button" data-view="week" data-i18n="viewWeek">주간</button>
+            <button type="button" data-view="list" data-i18n="viewList">목록</button>
+          </div>
+          <div class="week-nav" id="weekNav">
+            <button type="button" id="btnPrevWeek" aria-label="Previous week">‹</button>
+            <span id="weekRange" class="week-range"></span>
+            <button type="button" id="btnNextWeek" aria-label="Next week">›</button>
+            <button type="button" id="btnToday" class="btn-ghost-mini" data-i18n="btnToday">이번 주</button>
+          </div>
+        </div>
+
+        <div class="week-scroll" id="calWeekWrap">
+          <div class="week-grid" id="weekGrid"></div>
+        </div>
+        <div class="queue-list" id="calListView" hidden></div>
+
+        <div class="empty-state" id="calEmpty" hidden>
+          <div class="empty-ico" aria-hidden="true">🗓</div>
+          <strong data-i18n="calEmptyTitle">아직 예약된 발행이 없어요</strong>
+          <p data-i18n="calEmptySub">스튜디오에서 플랫폼과 시간을 골라 예약을 등록해 보세요.</p>
+          <button type="button" class="btn-primary" id="btnGoStudio" data-i18n="btnGoStudio">스튜디오로 가기</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════ TAB: API ═══════════════════════ -->
+    <section class="tab-panel" data-panel="api" aria-label="API setup" hidden>
+      <div class="card">
+        <div class="card-head">
+          <span class="step-no">🔑</span>
+          <div>
+            <h2 data-i18n="apiTitle">API 연동 설정</h2>
+            <p class="card-sub" data-i18n="apiSub">완전 자동 발행은 각 플랫폼의 개발자 앱 심사·OAuth 동의가 필요합니다. 아래 카드에서 필요한 키와 난이도를 확인하고 api-server/.env에 입력하세요.</p>
+          </div>
+        </div>
+        <div class="api-grid" id="apiGrid"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="step-no">📄</span>
+          <div>
+            <h2 data-i18n="envTitle">.env 템플릿</h2>
+            <p class="card-sub" data-i18n="envSub">복사해서 api-server/.env로 저장한 뒤 서버를 실행하세요.</p>
+          </div>
+        </div>
+        <textarea id="envTemplate" class="env-textarea" readonly spellcheck="false" aria-label=".env template"></textarea>
+        <div class="env-actions">
+          <button type="button" class="btn-primary" id="btnCopyEnv" data-i18n="btnCopyEnv">복사</button>
+          <button type="button" class="btn-secondary" id="btnDownloadEnv">⬇ .env.example</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="step-no">⚡</span>
+          <div>
+            <h2 data-i18n="quickTitle">빠른 시작 (로컬 서버)</h2>
+            <p class="card-sub" data-i18n="quickNote">키가 없으면 dry-run(시뮬레이션)으로 안전하게 응답합니다.</p>
+          </div>
+        </div>
+        <pre class="code-block" id="quickCode"></pre>
+      </div>
+
+      <p class="api-foot" data-i18n="apiFooterNote">플랫폼 정책·한도는 수시로 바뀝니다. 2026년 말 기준 공개 정보이며, 최종 조건은 각 콘솔에서 확인하세요.</p>
+    </section>
+  </main>
+
+  <!-- ───────────────────────── Mobile bottom nav ───────────────────────── -->
+  <nav class="bottom-nav" aria-label="Sections">
+    <button type="button" class="bnav-btn" data-tab="studio">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5l5 2.5-5 2.5z" fill="currentColor" stroke="none"/></svg>
+      <span data-i18n="tabStudio">스튜디오</span>
+    </button>
+    <button type="button" class="bnav-btn" data-tab="calendar">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+      <span data-i18n="tabCalendar">발행 캘린더</span>
+    </button>
+    <button type="button" class="bnav-btn" data-tab="api">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 7l4 4-4 4M10 17l-4-4 4-4M13 5l-2 14"/></svg>
+      <span data-i18n="tabApi">API 연동</span>
+    </button>
+  </nav>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="./app.js"></script>
+</body>
+</html>
