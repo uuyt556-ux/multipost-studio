@@ -1,7 +1,9 @@
 /*!
- * 멀티포스트 스튜디오 v1.0 — app.js
+ * 멀티포스트 스튜디오 v1.1 — app.js
  * YouTube Shorts · Instagram Reels · TikTok · X · Threads
+ * v1.1: 영상 프레임 분석 → 플랫폼별 제목/훅 + 해시태그 5개 자동 추출 (스마트 로컬 엔진 + 선택형 AI 정밀 분석)
  * 100% 로컬 실행: 외부 CDN/API 호출 없음 · localStorage['multipost_studio_v1'] 저장
+ *   (선택형 AI 정밀 분석을 켰을 때만 운영 중인 무료 AI 프록시로 프레임 이미지를 보냅니다 — Gemini 키는 서버 시크릿에만 있음)
  */
 (function () {
   'use strict';
@@ -122,6 +124,342 @@
     { label: '대박', re: /대박/g, replace: '설렘' },
     { label: '인생역전', re: /인생\s*역전/g, replace: '기분 전환' }
   ];
+
+  /* ════════════════════════════════════════════════════════════════
+   * v1.1 — 영상 분석 결과: 플랫폼별 제목/훅 + 해시태그 5개 (카테고리별 템플릿·태그 풀)
+   *   · 기본: 스마트 로컬 엔진 (0원 · 오프라인) — 프레임 색감·템포·길이·파일명·키워드 기반
+   *   · 선택: AI 정밀 분석 — 운영 중인 무료 AI 프록시(harudam-aikey-proxy)에 프레임 이미지를 보내
+   *     더 정밀한 제목/태그를 받아옴. 실패·한도 초과·오프라인 시 로컬 엔진으로 자동 폴백.
+   *     ※ appToken 은 공개 JS에 들어가는 앱 식별값(비밀 아님). Gemini API 키는 워커 서버 시크릿에만 있음.
+   * ════════════════════════════════════════════════════════════════ */
+  const AI_PROXY = {
+    url: 'https://harudam-aikey-proxy.uuyt556.workers.dev',
+    app: 'multipost',
+    appToken: 'hd-ak-app-2026-1',
+    timeoutMs: 26000
+  };
+  const AN_ROLES = ['large', 'core1', 'core2', 'niche', 'brand'];
+  const AN_ROLE_LABEL = { large: 'anRoleLarge', core1: 'anRoleCore', core2: 'anRoleCore', niche: 'anRoleNiche', brand: 'anRoleBrand' };
+  const AN_FOCUS_KEY = { youtube: 'anFocusYoutube', instagram: 'anFocusInstagram', tiktok: 'anFocusTiktok', x: 'anFocusX', threads: 'anFocusThreads' };
+  const AN_STRAT_KEY = { youtube: 'anStratYoutube', instagram: 'anStratInstagram', tiktok: 'anStratTiktok', x: 'anStratX', threads: 'anStratThreads' };
+  const AN_CAT_LABEL = { yonggungsa: 'anCatYonggungsa', bokchae: 'anCatBokchae', harudam: 'anCatHarudam', general: 'anCatGeneral' };
+
+  /* 카테고리별 플랫폼 맞춤 템플릿.
+     · 훅: 5개 플랫폼이 서로 다른 전략(호기심·질문형 / 공감·감성 / 반전·직설 초단문 / 숫자·리스트 한 줄 / 대화·공유 유도)을 쓰도록 따로 씀.
+     · 태그: 플랫폼마다 [0]이 기본 선택, 나머지는 교체용 후보. 플랫폼끼리 겹침을 최소화하도록 배분. */
+  const AN_CATS = {
+    yonggungsa: {
+      brand: 'yonggungsa', emoji: '🪷',
+      desc: '밤이 되면 은은한 경관조명이 켜지는 3D 온라인 사찰 용궁사. 소원 연등을 띄우고 108염주를 굴리며, 동자승 도반들과 마음을 나눠 보세요. 스마트폰에서 바로 만나는 마음 쉼터입니다.',
+      hooks: {
+        youtube: (c) => {
+          const tail = c.kw ? c.kw : '온라인 사찰';
+          return [
+            `밤이 되면 더 빛나는 용궁사, 소원 연등 띄워 보셨어요? | ${tail} #Shorts`,
+            `스마트폰으로 만나는 3D 용궁사 | 108염주 굴리고 소원 빌어 봤어요 #Shorts`,
+            `소원 연등 띄우는 밤의 용궁사 🌙 ${c.kw ? c.kw + ' ' : ''}#Shorts`
+          ];
+        },
+        instagram: (c) => {
+          const b = c.kw ? `\n• ${c.kw}` : '';
+          return [
+            `${c.moodEmoji} 마음이 지칠 때, 밤의 용궁사에서 소원 하나 띄워 보세요\n• 108염주 굴리며 하루 정리${b}\n• 저장해 두고 힘든 날 다시 꺼내 보기`,
+            `✨ 불면의 밤, 나만의 작은 사찰이 필요할 때\n• 경관조명 켜진 3D 용궁사 산책${b}\n• 저장 각! 잠들기 전 3분 힐링`,
+            `🪷 조용한 밤, 소원 하나 적어 두고 싶은 날\n• 소원 연등에 한 줄 소원 담기${b}\n• 마음에 드는 문장은 저장해 두기`
+          ];
+        },
+        tiktok: (c) => [
+          `잠 안 오는 밤엔 여기 와 봐 🌙 소원 연등 하나 띄우고 가라${c.kw ? '\n' + c.kw : ''}`,
+          `이거 진짜 절이야?ㅋㅋ 스마트폰 속 용궁사 소원 빌고 감${c.kw ? '\n' + c.kw : ''}`,
+          `소원 빌고 싶은데 절 갈 시간 없지? 🌙 10초면 됨${c.kw ? '\n' + c.kw : ''}`
+        ],
+        x: (c) => [
+          `밤이 되면 경관조명이 켜지는 3D 온라인 사찰, 용궁사. 소원 연등 하나 띄우고 108염주를 굴리면 마음이 한결 가볍습니다.${c.kw ? '\n' + c.kw : ''}`,
+          `스마트폰 속 3D 사찰 용궁사에서 소원 연등을 띄워 봤습니다. 화면인데도 은근히 진지해집니다.${c.kw ? '\n' + c.kw : ''}`,
+          `용궁사에서 기억할 3가지: 108염주 굴리기 · 소원 연등 띄우기 · 동자승 도반과 한마디.${c.kw ? '\n' + c.kw : ''}`
+        ],
+        threads: (c) => [
+          `요즘 잠들기 전에 3D 온라인 사찰 용궁사에 들어가서 소원 연등 하나 띄우고 자요. 화면 속인데도 묘하게 마음이 가라앉더라고요.${c.kw ? '\n' + c.kw : ''}\n여러분은 잠 안 오는 밤에 뭐 하세요?`,
+          `오늘 처음으로 온라인 사찰에서 108염주 굴려 봤는데, 생각보다 집중이 잘 되네요.${c.kw ? '\n' + c.kw : ''}\n여러분은 마음 복잡할 때 어떻게 정리하세요?`,
+          `용궁사에 소원 연등 띄우러 갔다가 경관조명에 반해서 한참 서 있었어요.${c.kw ? '\n' + c.kw : ''}\n여러분은 최근에 마음이 편해진 순간 있었나요?`
+        ]
+      },
+      tags: {
+        youtube: {
+          large: ['불교', '사찰', '힐링', '종교'],
+          core1: ['용궁사', '소원연등', '108염주', '용궁사앱'],
+          core2: ['소원연등', '소원빌기', '연등', '108염주'],
+          niche: ['온라인사찰', '3D사찰', '사찰체험', '스마트사찰'],
+          brand: ['원철프로그램연구소', '용궁사앱', '원철랩']
+        },
+        instagram: {
+          large: ['힐링스타그램', '감성스타그램', '여행스타그램', '데일리힐링'],
+          core1: ['마음쉼', '마음쉼터', '휴식', '멘탈케어'],
+          core2: ['사찰여행', '야경', '밤풍경', '조용한밤'],
+          niche: ['108염주', '사찰스타그램', '야경스팟', '템플스테이'],
+          brand: ['용궁사', '소원등', '불교문화']
+        },
+        tiktok: {
+          large: ['fyp', '추천', '틱톡추천', '포유'],
+          core1: ['소원연등', '용궁사', '소원빌기', '연등'],
+          core2: ['힐링영상', '힐링타임', '밤루틴', '잠들기전'],
+          niche: ['사찰브이로그', '사찰야경', '3D사찰', '온라인사찰'],
+          brand: ['용궁사앱', '원철프로그램연구소', '원철랩']
+        },
+        x: {
+          large: ['명상', '마음챙김', '휴식', '힐링'],
+          core1: ['연등', '소원빌기', '용궁사', '108염주'],
+          core2: ['사찰야경', '동자승', '3D사찰', '밤의사찰'],
+          niche: ['마음치유', '밤산책', '불교이야기', '멘탈리셋'],
+          brand: ['원철프로그램연구소', '원철랩', '용궁사앱']
+        },
+        threads: {
+          large: ['힐링', '마음', '위로', '토닥토닥'],
+          core1: ['도반', '동자승', '108염주', '소원빌기'],
+          core2: ['마음쉼터', '사찰이야기', '잠들기전', '밤일기'],
+          niche: ['밤의사찰', '소원이야기', '마음토닥', '사찰수다'],
+          brand: ['용궁사', '원철프로그램연구소', '원철랩']
+        }
+      }
+    },
+    bokchae: {
+      brand: 'bokchae', emoji: '🍀',
+      desc: '사주와 만세력으로 오늘의 행운 번호를 참고해 보는 복채로또. 매주 토요일 5조합을 함께 살펴보고 내 번호를 저장해 회차마다 대조해 보세요. 재미로 즐기는 참고용 콘텐츠입니다.',
+      hooks: {
+        youtube: (c) => {
+          const tail = c.kw ? c.kw : '복채로또 5조합 참고용';
+          return [
+            `이번 주 로또, 사주로 번호 골라봤어요 | ${tail} #Shorts`,
+            `토요일 로또 번호 고민 끝 | 만세력으로 뽑은 5조합 공개 #Shorts`,
+            `사주로 로또 번호를? 복채로또 5조합 같이 골라요 🍀 #Shorts`
+          ];
+        },
+        instagram: (c) => {
+          const b = c.kw ? `\n• ${c.kw}` : '';
+          return [
+            `🍀 토요일 전에 뽑아보는 나만의 행운 번호\n• 사주·만세력으로 참고 번호 뽑기${b}\n• 저장해 두고 토요일에 꺼내 보기`,
+            `✨ 이번 주 내 번호, 같이 골라 볼래요?\n• 만세력으로 뽑은 참고용 5조합${b}\n• 마음에 드는 번호만 저장해 두기`,
+            `🌙 토요일 밤, 혼자 조용히 번호 골라 보는 시간\n• 사주로 오늘의 행운 번호 참고${b}\n• 저장 각! 다음 주에 다시 비교하기`
+          ];
+        },
+        tiktok: (c) => [
+          `로또 번호 아직 안 샀지? 🍀 사주로 뽑은 5조합 참고해 봐${c.kw ? '\n' + c.kw : ''}`,
+          `번호 고민 1초 컷 🍀 이번 주 5조합 같이 골라요${c.kw ? '\n' + c.kw : ''}`,
+          `자동으로 살까 고민 중이면 잠깐 봐 👀 참고용 5조합 있음${c.kw ? '\n' + c.kw : ''}`
+        ],
+        x: (c) => [
+          `사주와 만세력으로 이번 주 참고 번호 5조합을 뽑아봤습니다. 재미로 보는 참고용이에요.${c.kw ? '\n' + c.kw : ''}`,
+          `매주 토요일, 복채로또로 5조합을 뽑아 저장해 둡니다. 이번 주는 이런 조합이에요.${c.kw ? '\n' + c.kw : ''}`,
+          `이번 주 로또 번호, 3가지만 기억하세요: 사주 참고 · 5조합 저장 · 재미로 보기.${c.kw ? '\n' + c.kw : ''}`
+        ],
+        threads: (c) => [
+          `매주 토요일마다 복채로또로 5조합 뽑아서 저장해 두는데, 마음에 드는 번호가 하나도 없을 때가 제일 억울해요 😂${c.kw ? '\n' + c.kw : ''}\n여러분은 로또 번호 그냥 자동으로 사나요, 직접 고르나요?`,
+          `재미로 사주 보면서 로또 번호 뽑아 보는 게 요즘 소소한 낙이에요.${c.kw ? '\n' + c.kw : ''}\n여러분은 토요일 저녁에 뭐 하면서 쉬세요?`,
+          `이번 주는 만세력 보고 번호를 골라 봤어요. 재미로만 보는 거 아시죠?${c.kw ? '\n' + c.kw : ''}\n여러분은 행운 번호 같은 거 믿는 편인가요?`
+        ]
+      },
+      tags: {
+        youtube: {
+          large: ['로또', '로또번호', '주말', '복권'],
+          core1: ['복채로또', '사주로또', '만세력', '사주'],
+          core2: ['사주로또', '만세력', '행운번호', '번호참고'],
+          niche: ['만세력', '번호참고', '로또앱', '사주풀이'],
+          brand: ['복채로또앱', '원철프로그램연구소', '원철랩']
+        },
+        instagram: {
+          large: ['오늘의운세', '운세스타그램', '주말스타그램', '데일리운세'],
+          core1: ['행운번호', '오늘의행운', '행운', '행운기원'],
+          core2: ['주말계획', '토요일', '주말기분', '토요일밤'],
+          niche: ['사주이야기', '만세력이야기', '운세풀이', '재미로보기'],
+          brand: ['복채로또', '복채로또앱', '원철랩']
+        },
+        tiktok: {
+          large: ['fyp', '틱톡추천', '추천', '포유'],
+          core1: ['로또번호', '이번주로또', '번호뽑기', '로또'],
+          core2: ['재미로보는', '번호뽑기', '행운찾기', '이번주운세'],
+          niche: ['토요일루틴', '주말루틴', '로또이야기', '번호고르기'],
+          brand: ['원철프로그램연구소', '복채로또앱', '원철랩']
+        },
+        x: {
+          large: ['사주', '운세', '명리', '오늘의운세'],
+          core1: ['오늘의행운', '이번주운세', '행운번호', '사주이야기'],
+          core2: ['로또이야기', '번호이야기', '로또번호', '번호참고'],
+          niche: ['재미로', '참고용', '번호이야기', '운세이야기'],
+          brand: ['원철프로그램연구소', '원철랩', '복채로또앱']
+        },
+        threads: {
+          large: ['토요일', '주말', '수다', '주말수다'],
+          core1: ['복채로또', '로또수다', '사주이야기', '로또이야기'],
+          core2: ['행운기원', '번호이야기', '토요일밤', '행운번호'],
+          niche: ['토요일밤', '주말수다', '로또수다', '사주수다'],
+          brand: ['복채로또', '원철프로그램연구소', '원철랩']
+        }
+      }
+    },
+    harudam: {
+      brand: 'harudam', emoji: '📝',
+      desc: '오늘 하루를 짧게 말하면 AI가 일기로 정리해 주는 하루담. 생각이 많아 글로 못 쓰는 날에도 30초면 충분해요. 음성으로 남기고 마음의 숨을 돌려 보세요.',
+      hooks: {
+        youtube: (c) => {
+          const tail = c.kw ? c.kw : '30초 음성일기';
+          return [
+            `말로 남기는 1분 일기, 하루담 📝 | ${tail} #Shorts`,
+            `오늘 하루, 말로만 정리해 봤어요 | AI 일기 하루담 #Shorts`,
+            `글 못 쓰는 날에도 괜찮아요 | 말하는 일기 하루담 📝 #Shorts`
+          ];
+        },
+        instagram: (c) => {
+          const b = c.kw ? `\n• ${c.kw}` : '';
+          return [
+            `📝 글 못 쓰는 날에도 30초면 충분해요\n• 오늘 하루 짧게 말로 남기기${b}\n• 저장해 두고 내일 아침 다시 읽기`,
+            `🌙 잠들기 전 30초, 오늘을 말로 마무리해요\n• 생각나는 대로 편하게 말하기${b}\n• 저장해 두고 한 달 뒤에 다시 보기`,
+            `✨ 일기 쓰다 포기했다면, 이번엔 말로 해보세요\n• 30초 음성으로 하루 정리${b}\n• 저장 각! 내일의 나에게 보내는 한마디`
+          ];
+        },
+        tiktok: (c) => [
+          `일기 쓰다 포기한 사람 여기 모여 👀 말로 30초면 끝${c.kw ? '\n' + c.kw : ''}`,
+          `오늘 기분 말로 털어놨더니 일기가 됐어요 📝${c.kw ? '\n' + c.kw : ''}`,
+          `일기 왜 못 쓰는지 아세요? 손이 아파서임 ㅋㅋ 말로 하면 됨${c.kw ? '\n' + c.kw : ''}`
+        ],
+        x: (c) => [
+          `오늘 하루를 30초 말로 남기면 AI가 일기로 정리해 줍니다. 글 쓰기 부담스러운 날에 딱.${c.kw ? '\n' + c.kw : ''}`,
+          `퇴근길에 오늘 있었던 일을 말로 남겼더니 일기 한 편이 완성됐어요. 하루담.${c.kw ? '\n' + c.kw : ''}`,
+          `하루담 쓰는 3단계: 말하기 · AI 정리 · 저장. 30초면 오늘 하루가 기록으로 남습니다.${c.kw ? '\n' + c.kw : ''}`
+        ],
+        threads: (c) => [
+          `요즘 하루담에 퇴근길에 오늘 있었던 일을 말로 남기는데, 글로 쓰는 것보다 훨씬 솔직해지더라고요.${c.kw ? '\n' + c.kw : ''}\n여러분은 하루 정리 어떻게 하세요?`,
+          `일기 앱을 몇 번이나 지웠는지 모르는데, 말로 남기는 건 꾸준히 하게 되네요.${c.kw ? '\n' + c.kw : ''}\n여러분은 오늘 하루 어땠어요?`,
+          `잠들기 전에 오늘 있었던 일을 30초쯤 중얼거려요. 그걸 AI가 일기로 정리해 주니까 내일의 제가 읽어요.${c.kw ? '\n' + c.kw : ''}\n여러분은 내일의 나에게 뭐라고 말해 주고 싶나요?`
+        ]
+      },
+      tags: {
+        youtube: {
+          large: ['일기', '기록', '자기계발', '습관'],
+          core1: ['하루담', '음성일기', '말로쓰는일기', '하루담앱'],
+          core2: ['음성일기', 'AI일기', '30초일기', '한줄일기'],
+          niche: ['AI일기', '일기앱', '마음기록', '음성기록'],
+          brand: ['하루담앱', '원철프로그램연구소', '원철랩']
+        },
+        instagram: {
+          large: ['기록스타그램', '일상스타그램', '자기계발스타그램', '데일리기록'],
+          core1: ['하루정리', '오늘의기록', '마음정리', '하루마무리'],
+          core2: ['감정기록', '마음챙김', '오늘하루', '내일의나'],
+          niche: ['일기쓰기', '필사', '저장각', '감정일기'],
+          brand: ['하루담', '하루담앱', '원철랩']
+        },
+        tiktok: {
+          large: ['fyp', '틱톡추천', '추천', '포유'],
+          core1: ['30초일기', '말하는일기', '음성일기', '일기'],
+          core2: ['퇴근길일기', '하루마무리', '잠들기전', '오늘의한줄'],
+          niche: ['일기앱추천', '마음관리', '루틴만들기', '말로쓰기'],
+          brand: ['원철프로그램연구소', '하루담앱', '원철랩']
+        },
+        x: {
+          large: ['마음챙김', '자기계발', '습관', '기록'],
+          core1: ['한줄일기', '말로쓰는일기', '오늘의한줄', '하루담'],
+          core2: ['감정정리', '하루마무리', '생각정리', '마음정리'],
+          niche: ['마음기록', '기록습관', '일기습관', '퇴근길기록'],
+          brand: ['하루담', '원철프로그램연구소', '원철랩']
+        },
+        threads: {
+          large: ['위로', '수다', '공감', '토닥토닥'],
+          core1: ['오늘하루', '하루이야기', '하루담', '오늘의기록'],
+          core2: ['마음토닥', '내일의나', '잠들기전', '하루정리'],
+          niche: ['밤일기', '일기이야기', '마음이야기', '수다일기'],
+          brand: ['원철프로그램연구소', '하루담앱', '원철랩']
+        }
+      }
+    },
+    general: {
+      brand: null, emoji: '✨',
+      desc: '',
+      hooks: {
+        youtube: (c) => {
+          const k = c.kwText;
+          return [
+            `${k} | 30초로 정리해 봤어요 #Shorts`,
+            `${k} 이거 아셨어요? | 놓치면 아쉬운 포인트 #Shorts`,
+            `${k} | 직접 해보고 느낀 점 #Shorts`
+          ];
+        },
+        instagram: (c) => {
+          const k = c.kwText;
+          return [
+            `✨ ${k}, 이렇게 해보세요\n• 짧게 정리한 핵심 포인트\n• 저장해 두고 필요할 때 다시 보기`,
+            `🌿 오늘의 ${k}, 30초 안에 정리해 드려요\n• 놓치기 쉬운 포인트만 쏙\n• 저장 각! 나중에 다시 보기`,
+            `💡 ${k} 궁금했던 분들께\n• 한눈에 보는 핵심 요약\n• 궁금한 점은 댓글로 남겨 주세요`
+          ];
+        },
+        tiktok: (c) => {
+          const k = c.kwText;
+          return [
+            `${k} 이거 모르면 아쉬워요 👀 진짜 쉬워요`,
+            `${k} 해봤는데 반응이… 👀 댓글로 알려줘`,
+            `${k} 30초 정리 들어가요 👀 끝까지 보면 남는 거 있음`
+          ];
+        },
+        x: (c) => {
+          const k = c.kwText;
+          return [
+            `${k}: 핵심만 한 줄로. 자세한 내용은 영상에서.`,
+            `${k} 직접 해보고 남긴 짧은 메모. 생각보다 괜찮았습니다.`,
+            `${k} — 3가지만 기억하면 됩니다. 이유는 영상에.`
+          ];
+        },
+        threads: (c) => {
+          const k = c.kwText;
+          return [
+            `${k} 해보신 적 있나요? 저는 최근에 처음 해봤는데 생각보다 괜찮더라고요.\n여러분은 어떠세요?`,
+            `오늘 ${k}에 대해 새로 알게 된 건데, 은근 많이들 궁금해하더라고요.\n여러분은 어떻게 생각하세요?`,
+            `${k} 짧게 정리해 봤어요. 틀린 부분 있으면 알려 주세요.\n여러분은 어떻게 하고 계세요?`
+          ];
+        }
+      },
+      tags: null
+    }
+  };
+
+  function generalTags(k) {
+    const kk = k || '숏폼';
+    const K = (s) => cleanTag(kk + s);
+    return {
+      youtube: {
+        large: ['꿀팁', '정보', '숏폼', '알아두면좋은'],
+        core1: [kk, K('꿀팁'), K('정리'), K('후기')],
+        core2: [K('꿀팁'), '핵심정리', '30초정리', K('정리')],
+        niche: ['30초정리', '한눈에보기', '초보가이드', '핵심요약'],
+        brand: ['원철프로그램연구소', '원철랩', '직접해봄']
+      },
+      instagram: {
+        large: ['일상기록', '감성스타그램', '데일리', '일상스타그램'],
+        core1: [K('일상'), '오늘의기록', K('이야기'), K('기록')],
+        core2: ['오늘의팁', '소소한일상', K('이야기'), '오늘하루'],
+        niche: ['저장각', '나중에볼것', '꿀정보', '저장필수'],
+        brand: ['감성숏폼', '원철프로그램연구소', '원철랩']
+      },
+      tiktok: {
+        large: ['fyp', '틱톡추천', '추천', '포유'],
+        core1: [K('영상'), K('숏폼'), K('영상추천'), '숏폼추천'],
+        core2: ['이거봐', '꿀정보', '한방에정리', '이거모르면'],
+        niche: ['초간단', '꿀팁영상', '따라하기', '30초컷'],
+        brand: ['숏폼추천', '원철프로그램연구소', '원철랩']
+      },
+      x: {
+        large: ['오늘의이슈', '생각', '정보공유', '오늘의팁'],
+        core1: [K('후기'), K('생각'), '한줄평', K('이야기')],
+        core2: ['짧은메모', '핵심요약', '세줄요약', '한줄정리'],
+        niche: ['정보공유', '읽을거리', '아는척', '공유용'],
+        brand: ['원철프로그램연구소', '원철랩', '감성숏폼']
+      },
+      threads: {
+        large: ['이야기', '수다', '공감', '오늘의수다'],
+        core1: [K('이야기'), '오늘하루', '이야기', K('생각')],
+        core2: ['오늘하루', '여러분은', '어떻게생각', '소소한이야기'],
+        niche: ['일상수다', '생각나눔', '궁금해서', '여쭤봐요'],
+        brand: ['원철프로그램연구소', '원철랩', '감성숏폼']
+      }
+    };
+  }
 
   /* API 연동 카드 데이터 (2026년 말 공개 정보 기준) */
   const API_META = {
@@ -246,6 +584,11 @@
       noteTt: '짧은 캡션 + 해시태그 5~6개 (≤2,200자)',
       noteX: '링크 + 핵심 태그 2개 · 140자 안전 축약 (가중 280)',
       noteTh: '대화형 문체 + 토픽 태그 1개 (≤500자)',
+      noteYtAn: '제목(≤100자, #Shorts 포함) + 설명(링크·맞춤 해시태그 5개)',
+      noteIgAn: '맞춤 훅·본문 + CTA + 맞춤 해시태그 5개 (≤2,200자)',
+      noteTtAn: '맞춤 캡션 + 맞춤 해시태그 5개 (≤2,200자)',
+      noteXAn: '맞춤 한 줄 + 링크 + 해시태그 2개 (5개 토글 가능) · 가중 280',
+      noteThAn: '맞춤 대화형 본문 + 토픽 태그 1개 (5개 토글 가능) · ≤500자',
       toggleAria: '사용',
       counterOver: '⚠ {n}자 초과 — 줄여 주세요',
       counterOverW: '⚠ 가중 {n} 초과 — 줄여 주세요',
@@ -308,7 +651,82 @@
       btnCopyEnv: '복사', envCopiedToast: '.env 템플릿을 복사했어요.', envDownloadedToast: '.env.example 파일을 내려받았어요.',
       quickTitle: '빠른 시작 (로컬 서버)',
       quickNote: '키가 없으면 dry-run(시뮬레이션)으로 안전하게 응답합니다.',
-      apiFooterNote: '플랫폼 정책·한도는 수시로 바뀝니다. 2026년 말 기준 공개 정보이며, 최종 조건은 각 콘솔에서 확인하세요.'
+      apiFooterNote: '플랫폼 정책·한도는 수시로 바뀝니다. 2026년 말 기준 공개 정보이며, 최종 조건은 각 콘솔에서 확인하세요.',
+      /* ── v1.1 영상 분석 → 플랫폼별 제목/해시태그 5개 ── */
+      anTitle: '영상 분석 → 플랫폼별 제목·해시태그 5개 추출',
+      anSub: '프레임 색감·템포·길이·파일명을 분석해 5개 플랫폼 알고리즘 성향에 맞는 서로 다른 제목/훅과 해시태그 5개씩을 제안합니다.',
+      anKwLabel: '영상 핵심 한 줄 · 대사 키워드 (선택)',
+      anKwPh: '예: 소원 연등 10초면 띄운다 / 이번 주 행운 번호 5조합',
+      anBtn: '✨ 영상 분석 → 제목·해시태그 5개 추출',
+      anBtnBusy: '⏳ 프레임 캡처·분석 중…',
+      anAiTitle: 'AI 정밀 분석 (선택)',
+      anAiSub: '프레임 이미지를 무료 AI 프록시로 보내 더 정밀하게 분석합니다. 실패·한도 초과·오프라인이면 스마트 로컬 분석으로 자동 전환돼요. (Gemini 키는 서버에만 있고 브라우저에 넣지 않습니다)',
+      anAiOnToast: 'AI 정밀 분석을 켰어요. 다음 영상 분석부터 프레임 이미지를 AI에 함께 보냅니다.',
+      anHonest: "※ 실제 영상 속 글자/대사를 직접 듣고 읽는 게 아니라, 프레임 색감·템포·길이·파일명(＋선택 입력 키워드)을 근거로 하는 스마트 분석입니다. 위 '핵심 한 줄'을 적으면 더 정교해져요.",
+      anEmpty: '영상을 올리거나 샘플 프리셋을 고른 뒤 위 버튼을 누르면 프레임 5장을 캡처해 플랫폼별 제목·해시태그 5개를 만들어 드려요.',
+      anFramesTitle: '캡처한 핵심 프레임 5장',
+      anFramesNone: '프레임을 캡처하지 못했어요 — 길이·해상도·파일명 기준으로 분석했어요.',
+      anFrameAlt: '프레임 {n}',
+      anFrameCap: '{t}초 · {b}%',
+      anApplyAll: '✨ 5개 플랫폼 맞춤형 일괄 적용',
+      anUnapply: '맞춤 적용 해제',
+      anFoot: '해시태그 황금 배분: 대형 확산 1 · 핵심 2 · 틈새 1 · 브랜드 1 (정확히 5개) · 금지어 12종 자동 필터 · 태그를 누르면 다른 추천 태그로 교체, ✎로 직접 편집',
+      anNoVideo: '먼저 영상을 올리거나 샘플 프리셋을 골라 주세요.',
+      anDoneToast: '영상 분석 완료 — 플랫폼별 제목·해시태그 5개를 만들었어요.',
+      anEngineLocal: '스마트 로컬 분석 · 0원 · 오프라인',
+      anEngineAi: 'AI 정밀 분석 · {model}',
+      anAiUsed: '프레임 이미지를 AI({model})가 함께 읽어 분석했어요.',
+      anAiFallback: 'AI 정밀 분석에 연결하지 못해 스마트 로컬 분석으로 자동 전환했어요. ({reason})',
+      anAiFailShort: '연결 실패',
+      anAiLimit: '오늘 AI 무료 한도 초과',
+      anAiBusy: 'AI 서버가 잠시 혼잡',
+      anAiTimeout: '응답 시간 초과',
+      anCatChip: '카테고리: {v}',
+      anMoodChip: '무드: {v}',
+      anToneChip: '색감: {v}',
+      anTempoChip: '템포: {v}',
+      anCatYonggungsa: '용궁사 · 온라인 사찰',
+      anCatBokchae: '복채로또 · 사주 로또',
+      anCatHarudam: '하루담 · 음성 일기',
+      anCatGeneral: '일반 영상',
+      anBrightDark: '어둡고 차분한', anBrightMid: '은은한', anBrightBright: '밝고 화사한',
+      anToneWarm: '따뜻한 색감', anToneCool: '차가운 색감', anToneNeutral: '중립 색감',
+      anSatVivid: '선명한', anSatSoft: '부드러운', anSatMono: '담백한',
+      anTempoFast: '빠른 템포', anTempoMid: '보통 템포', anTempoSlow: '잔잔한 템포',
+      anRoleLarge: '대형', anRoleCore: '핵심', anRoleNiche: '틈새', anRoleBrand: '브랜드',
+      anFocusYoutube: '검색 · 클릭률 · 시청 지속',
+      anFocusInstagram: '저장 · 공감 · 감성 무드',
+      anFocusTiktok: '1초 훅 · 댓글 반응',
+      anFocusX: '실시간 · 촌철살인 한 줄',
+      anFocusThreads: '대화 · 공감 질문',
+      anStratYoutube: '호기심·질문형 + 검색 키워드',
+      anStratInstagram: '공감·감성 무드형',
+      anStratTiktok: '반전·직설 초단문',
+      anStratX: '숫자·리스트형 한 줄',
+      anStratThreads: '대화·공유 유도형',
+      anHookLabelYt: '제목 (제안)',
+      anHookLabel: '첫 줄 훅 (제안)',
+      anAltHook: '다른 제목',
+      anAltHookToast: '다른 제목 후보로 바꿨어요.',
+      anApplyOne: '이 플랫폼에 적용',
+      anAppliedOne: '적용됨',
+      anAppliedChip: '적용됨 {n}/5 플랫폼',
+      anApplyAllToast: '5개 플랫폼 맞춤형 제목·해시태그를 적용했어요. 아래 5개 플랫폼 문구를 확인하세요.',
+      anApplyOneToast: '{platform} 맞춤 제목·해시태그를 적용했어요.',
+      anUnapplyToast: '맞춤 적용을 해제하고 공통 제목 기준으로 되돌렸어요.',
+      anTagSwapToast: '해시태그를 교체했어요: {tag}',
+      anTagNoAlt: '이 태그는 다른 추천 후보가 없어요. ✎로 직접 편집해 보세요.',
+      anTagDupToast: '이미 같은 플랫폼에서 쓰고 있는 태그예요.',
+      anTagSwapTitle: '눌러서 다른 추천 태그로 교체',
+      anTagEditAria: '해시태그 직접 편집',
+      anTagNote: '설명에 5개 모두 반영',
+      anTagNoteX: '기본 2개 삽입 · 가중 280자 기준',
+      anTagNoteTh: '토픽 태그 1개 기본 · 500자 안',
+      anAllTagsX: 'X 본문에 5개 모두 넣기 (기본 2개)',
+      anAllTagsTh: '스레드에 5개 모두 넣기 (기본 1개)',
+      anScoreUnit: '점',
+      anRLen: '길이 최적', anRQuestion: '질문형 훅', anRNumber: '숫자 활용', anRKeyword: '키워드 포함', anRNoBanned: '금지어 0',
+      anRShorts: 'Shorts 최적', anRSave: '저장 유도', anRShort: '초단문 훅', anRXfit: '280자 안', anRComment: '댓글 유도', anRSearch: '검색 키워드'
     },
     en: {
       appTitle: 'Multipost Studio',
@@ -365,6 +783,11 @@
       noteTt: 'Short caption + 5–6 hashtags (≤2,200)',
       noteX: 'Link + 2 tags · trimmed to 140 (weighted 280)',
       noteTh: 'Conversational + 1 topic tag (≤500)',
+      noteYtAn: 'Title (≤100, #Shorts) + description (link, 5 tailored hashtags)',
+      noteIgAn: 'Tailored hook + body + CTA + 5 tailored hashtags (≤2,200)',
+      noteTtAn: 'Tailored caption + 5 tailored hashtags (≤2,200)',
+      noteXAn: 'Tailored line + link + 2 hashtags (5-tag toggle) · weighted 280',
+      noteThAn: 'Tailored conversational post + 1 topic tag (5-tag toggle) · ≤500',
       toggleAria: 'enabled',
       counterOver: '⚠ {n} over — trim it',
       counterOverW: '⚠ {n} weighted over — trim it',
@@ -426,7 +849,82 @@
       btnCopyEnv: 'Copy', envCopiedToast: 'Copied the .env template.', envDownloadedToast: 'Downloaded .env.example.',
       quickTitle: 'Quick start (local server)',
       quickNote: 'Without keys the server answers safely in dry-run mode.',
-      apiFooterNote: 'Policies and limits change often. This reflects public info as of late 2026; confirm final terms in each console.'
+      apiFooterNote: 'Policies and limits change often. This reflects public info as of late 2026; confirm final terms in each console.',
+      /* ── v1.1 video analysis → per-platform hooks & 5 hashtags ── */
+      anTitle: 'Video analysis → per-platform title & 5 hashtags',
+      anSub: 'Analyzes frame color, tempo, length and file name to propose a different title/hook and 5 hashtags tuned to each of the five platforms.',
+      anKwLabel: 'One-line essence / spoken keyword (optional)',
+      anKwPh: 'e.g. Float a wish lantern in 10 seconds',
+      anBtn: '✨ Analyze video → titles & 5 hashtags',
+      anBtnBusy: '⏳ Capturing frames & analyzing…',
+      anAiTitle: 'AI deep analysis (optional)',
+      anAiSub: 'Sends the frame images to a free AI proxy for a sharper read. On failure, rate limit or offline it falls back to the smart local engine automatically. (The Gemini key lives only on the server, never in this browser.)',
+      anAiOnToast: 'AI deep analysis is on. The next analysis will also send the frame images to the AI.',
+      anHonest: '※ This is not reading on-screen text or speech. It is a smart local analysis based on frame color, tempo, length and file name (plus the keyword you type above). Add the one-line essence for a sharper result.',
+      anEmpty: 'Upload a video or pick a sample preset, then press the button above. Five frames are captured and a title + 5 hashtags are proposed for each platform.',
+      anFramesTitle: '5 captured key frames',
+      anFramesNone: 'Could not capture frames — analyzed from length, resolution and file name only.',
+      anFrameAlt: 'Frame {n}',
+      anFrameCap: '{t}s · {b}%',
+      anApplyAll: '✨ Apply the tailored set to all 5 platforms',
+      anUnapply: 'Remove tailored apply',
+      anFoot: 'Hashtag split: 1 broad reach · 2 core · 1 niche · 1 brand (exactly 5) · 12 restricted phrases auto-filtered · tap a tag to swap to another suggestion, ✎ to edit it yourself',
+      anNoVideo: 'Upload a video or pick a sample preset first.',
+      anDoneToast: 'Video analyzed — a title and 5 hashtags were proposed for each platform.',
+      anEngineLocal: 'Smart local engine · free · offline',
+      anEngineAi: 'AI deep analysis · {model}',
+      anAiUsed: 'The AI ({model}) also read the frame images for this analysis.',
+      anAiFallback: 'Could not reach AI deep analysis, so the smart local engine took over automatically. ({reason})',
+      anAiFailShort: 'connection failed',
+      anAiLimit: 'daily free AI limit reached',
+      anAiBusy: 'AI server is busy',
+      anAiTimeout: 'request timed out',
+      anCatChip: 'Category: {v}',
+      anMoodChip: 'Mood: {v}',
+      anToneChip: 'Color: {v}',
+      anTempoChip: 'Tempo: {v}',
+      anCatYonggungsa: 'Yonggungsa · online temple',
+      anCatBokchae: 'Bokchae Lotto · saju lotto',
+      anCatHarudam: 'Harudam · voice diary',
+      anCatGeneral: 'General video',
+      anBrightDark: 'dark & calm', anBrightMid: 'soft', anBrightBright: 'bright',
+      anToneWarm: 'warm tone', anToneCool: 'cool tone', anToneNeutral: 'neutral tone',
+      anSatVivid: 'vivid', anSatSoft: 'soft', anSatMono: 'muted',
+      anTempoFast: 'fast tempo', anTempoMid: 'steady tempo', anTempoSlow: 'calm tempo',
+      anRoleLarge: 'broad', anRoleCore: 'core', anRoleNiche: 'niche', anRoleBrand: 'brand',
+      anFocusYoutube: 'Search · CTR · watch time',
+      anFocusInstagram: 'Saves · empathy · mood',
+      anFocusTiktok: '1-second hook · comments',
+      anFocusX: 'Real-time · one sharp line',
+      anFocusThreads: 'Conversation · questions',
+      anStratYoutube: 'Curiosity·question + search keyword',
+      anStratInstagram: 'Empathy·mood hook',
+      anStratTiktok: 'Twist·blunt short line',
+      anStratX: 'Number·list one-liner',
+      anStratThreads: 'Conversation·share prompt',
+      anHookLabelYt: 'Title (proposal)',
+      anHookLabel: 'Opening hook (proposal)',
+      anAltHook: 'Another title',
+      anAltHookToast: 'Switched to another title candidate.',
+      anApplyOne: 'Apply to this platform',
+      anAppliedOne: 'Applied',
+      anAppliedChip: 'Applied {n}/5 platforms',
+      anApplyAllToast: 'Applied the tailored titles and hashtags to all 5 platforms. Check the copy below.',
+      anApplyOneToast: 'Applied the tailored title and hashtags to {platform}.',
+      anUnapplyToast: 'Removed the tailored apply and returned to the shared title.',
+      anTagSwapToast: 'Swapped the hashtag: {tag}',
+      anTagNoAlt: 'No other suggestion for this slot — tap ✎ to edit it yourself.',
+      anTagDupToast: 'That tag is already used on this platform.',
+      anTagSwapTitle: 'Tap to swap to another suggestion',
+      anTagEditAria: 'Edit hashtag directly',
+      anTagNote: 'All 5 go into the description',
+      anTagNoteX: '2 in the post by default · weighted 280',
+      anTagNoteTh: '1 topic tag by default · under 500',
+      anAllTagsX: 'Put all 5 into the X post (default 2)',
+      anAllTagsTh: 'Put all 5 into the Threads post (default 1)',
+      anScoreUnit: '',
+      anRLen: 'Length fit', anRQuestion: 'Question hook', anRNumber: 'Uses a number', anRKeyword: 'Keyword in', anRNoBanned: '0 banned',
+      anRShorts: 'Shorts-ready', anRSave: 'Save prompt', anRShort: 'Short hook', anRXfit: 'Within 280', anRComment: 'Comment prompt', anRSearch: 'Search keyword'
     }
   };
 
@@ -447,7 +945,7 @@
 
   function defaultState() {
     return {
-      version: 1,
+      version: 2,
       lang: 'ko',
       tab: 'studio',
       video: emptyVideo(),
@@ -458,7 +956,13 @@
       schedule: { date: '', time: '19:00', status: 'scheduled' },
       calView: window.innerWidth >= 760 ? 'week' : 'list',
       calWeekStart: '',
-      apiKeysSet: { youtube: false, instagram: false, tiktok: false, x: false, threads: false }
+      apiKeysSet: { youtube: false, instagram: false, tiktok: false, x: false, threads: false },
+      /* v1.1 — 영상 분석 결과·키워드·선택형 AI 정밀 분석 설정 */
+      analysis: null,
+      analysisKeyword: '',
+      analysisAutoDesc: false,
+      aiAnalysis: false,
+      aiClientId: ''
     };
   }
 
@@ -475,6 +979,23 @@
       state.apiKeysSet = Object.assign({ youtube: false, instagram: false, tiktok: false, x: false, threads: false }, saved.apiKeysSet || {});
       state.queue = Array.isArray(saved.queue) ? saved.queue : [];
       state.generated = (saved.generated && typeof saved.generated === 'object') ? saved.generated : null;
+      state.analysisKeyword = typeof saved.analysisKeyword === 'string' ? saved.analysisKeyword : '';
+      state.analysisAutoDesc = !!saved.analysisAutoDesc;
+      state.aiAnalysis = !!saved.aiAnalysis;
+      state.aiClientId = typeof saved.aiClientId === 'string' ? saved.aiClientId : '';
+      state.analysis = (saved.analysis && typeof saved.analysis === 'object' && saved.analysis.platforms) ? saved.analysis : null;
+      if (state.analysis) {
+        if (!state.analysis.applied) state.analysis.applied = { youtube: false, instagram: false, tiktok: false, x: false, threads: false };
+        if (!Array.isArray(state.analysis.frames)) state.analysis.frames = [];
+        if (!state.analysis.platforms || typeof state.analysis.platforms !== 'object') state.analysis.platforms = {};
+        PLATFORM_IDS.forEach((p) => {
+          const pl = state.analysis.platforms[p];
+          if (!pl) { state.analysis.platforms[p] = { hook: '', hooks: [''], hookIdx: 0, tags: [], score: 0, reasons: [] }; return; }
+          if (!Array.isArray(pl.hooks) || !pl.hooks.length) pl.hooks = [pl.hook || ''];
+          if (!Array.isArray(pl.tags)) pl.tags = [];
+        });
+      }
+      state.version = 2;
       if (state.calView !== 'week' && state.calView !== 'list') state.calView = window.innerWidth >= 760 ? 'week' : 'list';
       if (state.tab !== 'studio' && state.tab !== 'calendar' && state.tab !== 'api') state.tab = 'studio';
     } else {
@@ -597,6 +1118,14 @@
     };
     push(t('bannedWhereTitle'), state.form.title);
     push(t('bannedWhereDesc'), state.form.description);
+    if (state.analysis && state.analysis.platforms) {
+      for (const p of PLATFORM_IDS) {
+        const pl = state.analysis.platforms[p];
+        if (!pl) continue;
+        push(`${PLATFORM_META[p].name} ${t('bannedWhereTitle')}`, pl.hook || '');
+        (pl.tags || []).forEach((tg) => push(`${PLATFORM_META[p].name} #`, tg.tag || ''));
+      }
+    }
     if (state.generated) {
       for (const p of PLATFORM_IDS) {
         const g = state.generated[p];
@@ -633,6 +1162,16 @@
     state.form.description = sanitize(state.form.description);
     els.inTitle.value = state.form.title;
     els.inDesc.value = state.form.description;
+    if (state.analysis && state.analysis.platforms) {
+      for (const p of PLATFORM_IDS) {
+        const pl = state.analysis.platforms[p];
+        if (!pl) continue;
+        if (pl.hook) pl.hook = normalizeHook(p, pl.hook);
+        if (Array.isArray(pl.hooks)) pl.hooks = pl.hooks.map((h) => normalizeHook(p, h));
+        if (Array.isArray(pl.tags)) pl.tags.forEach((tg) => { tg.tag = cleanTag(tg.tag); });
+      }
+      renderAnalysis();
+    }
     if (state.generated) {
       for (const p of PLATFORM_IDS) {
         const g = state.generated[p];
@@ -707,6 +1246,17 @@
     return build().trim();
   }
 
+  /* v1.1 — 분석에서 적용된 플랫폼은 그 플랫폼만 맞춤 훅/해시태그 5개로 대체. 적용 안 된 플랫폼은 v1.0 공통 규칙 그대로. */
+  function fitXHook(hook, link, tags, rawGuide) {
+    let hh = String(hook || '');
+    const build = () => [hh, link, tags].filter(Boolean).join('\n');
+    const fits = (s) => xWeighted(s) <= 280 && (!rawGuide || chars(s).length <= 140);
+    let text = build();
+    while (!fits(text) && chars(hh).length > 0) { hh = chars(hh).slice(0, -1).join(''); text = build(); }
+    hh = hh.trimEnd();
+    return build().trim();
+  }
+
   function generateCopy(form) {
     const brand = getBrandInfo();
     const title = sanitize(form.title || '').trim() || (state.lang === 'ko' ? '제목을 입력해 주세요' : 'Add a title');
@@ -715,47 +1265,93 @@
     const ko = state.lang === 'ko';
     const disclaimer = brand.isLotto ? (ko ? '\n\n※ 재미로 보는 참고용 콘텐츠입니다.' : '\n\n※ For fun only — not betting advice.') : '';
 
+    /* v1.1 — 플랫폼별 맞춤 제목/훅 + 해시태그 5개 오버라이드 (분석 → 적용 시) */
+    const ov = (p) => {
+      const a = state.analysis;
+      if (!a || !a.applied || !a.applied[p] || !a.platforms || !a.platforms[p]) return null;
+      const pl = a.platforms[p];
+      if (!pl.hook) return null;
+      return pl;
+    };
+    const ovTags = (p, pl) => {
+      const all = (pl.tags || []).map((x) => cleanTag(x.tag)).filter(Boolean);
+      if (!all.length) return null;
+      const five = all.slice(0, 5);
+      if (p === 'x') return state.analysis.xAll ? five : five.slice(0, 2);
+      if (p === 'threads') return state.analysis.thAll ? five : [five[1] || five[0]];
+      return five;
+    };
+    const oy = ov('youtube'), oi = ov('instagram'), ot = ov('tiktok'), ox = ov('x'), oth = ov('threads');
+
     /* ── YouTube Shorts ── */
-    let ytTitle = title.replace(/#Shorts/gi, '').trim();
+    const ytBase = oy ? sanitize(oy.hook).replace(/\s+/g, ' ').trim() : title;
+    let ytTitle = ytBase.replace(/#Shorts/gi, '').trim();
     ytTitle = truncateChars(ytTitle, 100 - ' #Shorts'.length) + ' #Shorts';
     const ytCta = link ? (ko ? `👉 지금 확인하기: ${link}` : `👉 Check it out: ${link}`) : (ko ? '👉 프로필에서 확인하기' : '👉 Check the link in bio');
-    let ytBody = `${desc}${desc ? '\n\n' : ''}${ytCta}${disclaimer}\n\n${tagString(brand.tags.slice(0, 8))}`;
+    const ytTagList = oy ? (ovTags('youtube', oy) || brand.tags.slice(0, 8)) : brand.tags.slice(0, 8);
+    let ytBody = `${desc}${desc ? '\n\n' : ''}${ytCta}${disclaimer}\n\n${tagString(ytTagList)}`;
     ytBody = clampText(ytBody, 5000);
 
     /* ── Instagram Reels ── */
-    const hook = `${brand.emoji} ${truncateChars(title, 60)}`;
+    const hook = oi ? sanitize(oi.hook) : `${brand.emoji} ${truncateChars(title, 60)}`;
     const bulletDesc = desc
       ? desc.replace(/([.!?。])\s+/g, '$1\n').split('\n').map((s) => s.trim()).filter(Boolean).map((s) => '• ' + s).join('\n')
       : '';
     const igCta = link ? (ko ? `📌 프로필 링크 확인 → ${link}` : `📌 Link in bio → ${link}`) : (ko ? '📌 프로필 링크 확인' : '📌 Check the link in bio');
-    const igTags = tagString(brand.tags.concat(brand.extra15).filter((v, i, a) => a.indexOf(v) === i).slice(0, 15));
-    let igBody = `${hook}\n\n${bulletDesc}${disclaimer}\n\n${igCta}\n\n${igTags}`;
+    const igLegacyTags = brand.tags.concat(brand.extra15).filter((v, i, a) => a.indexOf(v) === i).slice(0, 15);
+    const igTags = tagString(oi ? (ovTags('instagram', oi) || igLegacyTags) : igLegacyTags);
+    let igBody = oi ? `${hook}${disclaimer}\n\n${igCta}\n\n${igTags}` : `${hook}\n\n${bulletDesc}${disclaimer}\n\n${igCta}\n\n${igTags}`;
     igBody = clampText(igBody, 2200);
 
     /* ── TikTok ── */
     const ttTitle = truncateChars(title, 34);
     const firstLine = desc ? (desc.replace(/([.!?。])\s+/g, '$1\n').split('\n').map((s) => s.trim()).filter(Boolean)[0] || '') : '';
     const ttDesc = truncateChars(firstLine, 52);
-    const ttTags = tagString(brand.tt.slice(0, 6));
-    let ttBody = `${ttTitle}\n${ttDesc}\n${ko ? '👉 프로필 링크에서 확인' : '👉 Link in bio'}${brand.isLotto ? (ko ? '\n※ 재미로 보는 참고용' : '\n※ Just for fun') : ''}\n${ttTags}`;
+    const ttLinkLine = `${ko ? '👉 프로필 링크에서 확인' : '👉 Link in bio'}${brand.isLotto ? (ko ? '\n※ 재미로 보는 참고용' : '\n※ Just for fun') : ''}`;
+    let ttBody;
+    if (ot) {
+      const ttTagList = ovTags('tiktok', ot) || brand.tt.slice(0, 6);
+      ttBody = `${sanitize(ot.hook)}\n${ttLinkLine}\n${tagString(ttTagList)}`;
+    } else {
+      ttBody = `${ttTitle}\n${ttDesc}\n${ttLinkLine}\n${tagString(brand.tt.slice(0, 6))}`;
+    }
     ttBody = clampText(ttBody, 2200);
 
     /* ── X (Twitter) ── */
-    const xTags = tagString(brand.x2.slice(0, 2));
-    const xBody = fitX(title, desc, link, xTags);
+    let xBody;
+    if (ox) {
+      const xt = ovTags('x', ox) || brand.x2.slice(0, 2);
+      xBody = fitXHook(sanitize(ox.hook), link, tagString(xt), xt.length <= 2);
+    } else {
+      const xTags = tagString(brand.x2.slice(0, 2));
+      xBody = fitX(title, desc, link, xTags);
+    }
 
     /* ── Threads ── */
-    const thOpen = ko ? '여러분, 이거 한번 봐 주세요 👀' : 'Hey everyone, take a look 👀';
-    const thAsk = ko ? '어떻게 생각하세요? 댓글로 알려 주세요 💬' : 'What do you think? Tell us in the comments 💬';
-    const thTitle = truncateChars(title, 60);
-    let thDesc = desc;
-    const buildTh = () => `${thOpen}\n${thTitle}\n\n${thDesc}\n\n${link ? '👉 ' + link : ''}\n\n${thAsk}\n${brand.topic}`.replace(/\n{3,}/g, '\n\n').trim();
-    let thBody = buildTh();
-    while (chars(thBody).length > 500 && chars(thDesc).length > 0) {
-      thDesc = chars(thDesc).slice(0, -1).join('');
+    let thBody;
+    if (oth) {
+      const thTagList = ovTags('threads', oth) || [brand.topic.replace(/^#/, '')];
+      let thHook = sanitize(oth.hook);
+      const buildTh2 = () => `${thHook}\n\n${link ? '👉 ' + link : ''}\n\n${tagString(thTagList)}`.replace(/\n{3,}/g, '\n\n').trim();
+      thBody = buildTh2();
+      while (chars(thBody).length > 500 && chars(thHook).length > 0) {
+        thHook = chars(thHook).slice(0, -1).join('');
+        thBody = buildTh2();
+      }
+      if (chars(thBody).length > 500) thBody = clampText(thBody, 500);
+    } else {
+      const thOpen = ko ? '여러분, 이거 한번 봐 주세요 👀' : 'Hey everyone, take a look 👀';
+      const thAsk = ko ? '어떻게 생각하세요? 댓글로 알려 주세요 💬' : 'What do you think? Tell us in the comments 💬';
+      const thTitle = truncateChars(title, 60);
+      let thDesc = desc;
+      const buildTh = () => `${thOpen}\n${thTitle}\n\n${thDesc}\n\n${link ? '👉 ' + link : ''}\n\n${thAsk}\n${brand.topic}`.replace(/\n{3,}/g, '\n\n').trim();
       thBody = buildTh();
+      while (chars(thBody).length > 500 && chars(thDesc).length > 0) {
+        thDesc = chars(thDesc).slice(0, -1).join('');
+        thBody = buildTh();
+      }
+      if (chars(thBody).length > 500) thBody = clampText(thBody, 500);
     }
-    if (chars(thBody).length > 500) thBody = clampText(thBody, 500);
 
     return {
       youtube: { title: ytTitle, body: ytBody },
@@ -794,6 +1390,10 @@
     };
     currentVideoSrc = preset.sample;
     state.form = Object.assign({}, preset.form);
+    /* v1.1 — 다른 영상으로 바뀌었으니 이전 분석 결과·키워드 초기화 */
+    clearAnalysis();
+    state.analysisKeyword = '';
+    if (els.anKeyword) els.anKeyword.value = '';
     state.generated = generateCopy(state.form);
     syncFormInputs();
     applyVideoElement();
@@ -804,6 +1404,7 @@
     renderEditors();
     renderPreviews();
     renderQueueBtn();
+    renderAnalysis();
     els.presetRow.querySelectorAll('.preset-btn').forEach((b) => b.classList.toggle('active', b.dataset.preset === id));
     toast(t('presetToast', { name: t(preset.nameKey) }));
   }
@@ -816,12 +1417,15 @@
     currentObjectUrl = URL.createObjectURL(file);
     currentVideoSrc = currentObjectUrl;
     state.video = { source: 'file', sampleId: null, name: file.name, width: 0, height: 0, duration: 0, sizeMB: file.size / 1048576 };
+    /* v1.1 — 새 영상: 이전 분석 결과 초기화 */
+    clearAnalysis();
     els.presetRow.querySelectorAll('.preset-btn').forEach((b) => b.classList.remove('active'));
     applyVideoElement();
     save();
     renderVideoMeta();
     renderDiagnostics();
     renderPreviews();
+    renderAnalysis();
   }
 
   function applyVideoElement() {
@@ -976,6 +1580,676 @@
   }
 
   /* ════════════════════════════════════════════════════════════════
+   * 6.5 v1.1 — 영상 프레임 캡처 · 스마트 로컬 분석 · 선택형 AI 정밀 분석
+   * ════════════════════════════════════════════════════════════════ */
+  let analysisBusy = false;
+
+  function r3(v) { return Math.round((Number(v) || 0) * 1000) / 1000; }
+
+  function cleanTag(raw) {
+    let s = sanitize(String(raw == null ? '' : raw)).replace(/^#+/, '');
+    s = s.replace(/[^\p{L}\p{N}_]/gu, '');
+    s = Array.from(s).slice(0, 18).join('');
+    return s;
+  }
+
+  function tagFromKeyword(text) {
+    const first = String(text || '').trim().split(/\s+/)[0] || '';
+    let t2 = cleanTag(first);
+    if (!t2) t2 = cleanTag(String(text || ''));
+    t2 = Array.from(t2).slice(0, 8).join('');
+    return t2 || '숏폼';
+  }
+
+  function fileNameSubject(name) {
+    const base = String(name || '').replace(/\.[a-z0-9]{2,5}$/i, '');
+    const toks = base.split(/[-_\s.()\[\]]+/).map((s) => s.trim()).filter((s) => s &&
+      !/^(vid|video|movie|clip|final|output|export|sample|download|untitled|img|mov|mp4|webm|trim|edit|draft|new)$/i.test(s) &&
+      !/^\d+$/.test(s));
+    return toks.slice(0, 2).join(' ');
+  }
+
+  function moodLabels(s) {
+    const m = s || {};
+    return {
+      bright: t(m.bright === 'dark' ? 'anBrightDark' : m.bright === 'bright' ? 'anBrightBright' : 'anBrightMid'),
+      tone: t(m.tone === 'warm' ? 'anToneWarm' : m.tone === 'cool' ? 'anToneCool' : 'anToneNeutral'),
+      sat: t(m.satLv === 'vivid' ? 'anSatVivid' : m.satLv === 'mono' ? 'anSatMono' : 'anSatSoft'),
+      tempo: t(m.tempo === 'fast' ? 'anTempoFast' : m.tempo === 'mid' ? 'anTempoMid' : 'anTempoSlow')
+    };
+  }
+
+  function detectCategory(sampleId, fileName, keyword) {
+    if (sampleId && AN_CATS[sampleId]) return sampleId;
+    const hay = `${fileName || ''} ${keyword || ''}`.toLowerCase();
+    if (/lotto|복채|로또|bokchae|만세력|사주|행운\s*번호/.test(hay)) return 'bokchae';
+    if (/temple|용궁사|사찰|소원|yonggung|gungsa|연등|108|불교/.test(hay)) return 'yonggungsa';
+    if (/harudam|하루담|일기|diary|음성\s*일기|기록/.test(hay)) return 'harudam';
+    return 'general';
+  }
+
+  function summarizeFrames(frames) {
+    const f = frames || [];
+    const avg = (k) => (f.length ? f.reduce((s, x) => s + (Number(x[k]) || 0), 0) / f.length : 0);
+    const lum = avg('lum'), sat = avg('sat'), warm = avg('warm');
+    const motion = f.length > 1 ? f.slice(1).reduce((s, x) => s + (Number(x.diff) || 0), 0) / (f.length - 1) : 0;
+    const spread = f.length ? Math.max(...f.map((x) => x.lum)) - Math.min(...f.map((x) => x.lum)) : 0;
+    const bright = lum < 0.25 ? 'dark' : lum > 0.62 ? 'bright' : 'mid';
+    const tone = warm > 0.06 ? 'warm' : warm < 0 ? 'cool' : 'neutral';
+    const satLv = sat > 0.35 ? 'vivid' : sat < 0.12 ? 'mono' : 'soft';
+    const tempo = motion > 0.2 ? 'fast' : motion > 0.075 ? 'mid' : 'slow';
+    return { lum, sat, warm, motion, spread, bright, tone, satLv, tempo };
+  }
+
+  function seekVideo(v, tm, timeoutMs) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => { if (done) return; done = true; v.removeEventListener('seeked', finish); clearTimeout(timer); resolve(); };
+      const timer = setTimeout(finish, timeoutMs || 1400);
+      v.addEventListener('seeked', finish, { once: true });
+      try { v.currentTime = tm; } catch (e) { finish(); }
+    });
+  }
+
+  function ensureVideoReady(v) {
+    if (v.readyState >= 2 && v.videoWidth) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      let done = false;
+      const fin = (ok) => { if (done) return; done = true; v.removeEventListener('loadeddata', onOk); v.removeEventListener('error', onErr); clearTimeout(tm); resolve(ok); };
+      const onOk = () => fin(true);
+      const onErr = () => fin(false);
+      v.addEventListener('loadeddata', onOk, { once: true });
+      v.addEventListener('error', onErr, { once: true });
+      const tm = setTimeout(() => fin(v.readyState >= 2 && !!v.videoWidth), 4500);
+      try { v.load(); } catch (e) { /* noop */ }
+    });
+  }
+
+  /* 브라우저 안에서만: 핵심 프레임 5장을 캔버스로 캡처 + 색감·밝기·움직임 통계 */
+  async function captureFrames(videoEl) {
+    const v = videoEl;
+    if (!v || state.video.source === 'none' || !currentVideoSrc) return [];
+    const ready = await ensureVideoReady(v);
+    if (!ready) return [];
+    const w = v.videoWidth, h = v.videoHeight, dur = v.duration;
+    if (!w || !h || !isFinite(dur) || dur <= 0) return [];
+    const wasTime = v.currentTime || 0;
+    try { v.pause(); } catch (e) { /* noop */ }
+    const cw = Math.min(320, w), ch = Math.max(2, Math.round((cw * h) / w));
+    const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    const sw = 32, sh = Math.max(8, Math.round((sw * h) / w));
+    const sc = document.createElement('canvas'); sc.width = sw; sc.height = sh;
+    const sctx = sc.getContext('2d', { willReadFrequently: true });
+    const fracs = [0.08, 0.28, 0.5, 0.72, 0.92];
+    const frames = [];
+    let prev = null;
+    for (const f of fracs) {
+      const tm = Math.min(Math.max(dur * f, 0.02), Math.max(0.02, dur - 0.05));
+      await seekVideo(v, tm, 1500);
+      let dataUrl = '';
+      try {
+        ctx.drawImage(v, 0, 0, cw, ch);
+        dataUrl = cv.toDataURL('image/jpeg', 0.68);
+        sctx.drawImage(cv, 0, 0, sw, sh);
+        const d = sctx.getImageData(0, 0, sw, sh).data;
+        const n = sw * sh;
+        const arr = new Float32Array(n);
+        let lum = 0, sat = 0, warm = 0, diff = 0;
+        for (let i = 0; i < n; i++) {
+          const r = d[i * 4] / 255, g = d[i * 4 + 1] / 255, b = d[i * 4 + 2] / 255;
+          const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+          const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          arr[i] = l; lum += l; sat += mx > 0 ? (mx - mn) / mx : 0; warm += (r - b);
+          if (prev) diff += Math.abs(l - prev[i]);
+        }
+        lum /= n; sat /= n; warm /= n; if (prev) diff /= n;
+        prev = arr;
+        frames.push({ t: Math.round(tm * 100) / 100, dataUrl, lum: r3(lum), sat: r3(sat), warm: r3(warm), diff: r3(diff) });
+      } catch (e) { /* tainted canvas 등 — 프레임 건너뜀 */ }
+    }
+    try {
+      v.currentTime = wasTime;
+      const p = v.play(); if (p && p.catch) p.catch(() => {});
+    } catch (e) { /* noop */ }
+    return frames;
+  }
+
+  function normalizeHook(p, text) {
+    let s = sanitize(String(text == null ? '' : text)).replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (p === 'youtube') {
+      s = s.replace(/#Shorts/gi, '').replace(/\s+/g, ' ').trim();
+      s = truncateChars(s, 100 - ' #Shorts'.length) + ' #Shorts';
+    }
+    return s;
+  }
+
+  function scoreHookFor(p, hook, catKey, keyword) {
+    const len = chars(hook).length;
+    let score = 70;
+    const reasons = [];
+    const add = (ok, key, pts) => { if (ok) { score += pts; if (reasons.indexOf(key) < 0) reasons.push(key); } };
+    /* 플랫폼 고유 기준을 먼저 보여 준다 */
+    if (p === 'youtube') {
+      add(/#Shorts$/.test(hook), 'anRShorts', 4);
+      add(/용궁사|로또|복채|하루담|일기|사찰|힐링|사주/.test(hook), 'anRSearch', 3);
+    }
+    if (p === 'instagram') add(/저장/.test(hook) && /•/.test(hook), 'anRSave', 6);
+    if (p === 'tiktok') { add(len <= 60, 'anRShort', 5); add(/[?？👀]|알려줘|해 봐|봐|해봐/.test(hook), 'anRComment', 4); }
+    if (p === 'x') { const w = xWeighted(hook + '\n' + 'x'.repeat(23) + '\n#태그 #태그'); add(w <= 280, 'anRXfit', 6); }
+    if (p === 'threads') add(/[?？]\s*$/.test(hook.trim()), 'anRComment', 6);
+    /* 공통 기준 */
+    const ranges = { youtube: [30, 100], instagram: [40, 260], tiktok: [12, 70], x: [30, 130], threads: [40, 320] };
+    const rg = ranges[p] || [20, 200];
+    add(len >= rg[0] && len <= rg[1], 'anRLen', 8);
+    add(/[?？]/.test(hook), 'anRQuestion', 5);
+    add(/\d/.test(hook), 'anRNumber', 4);
+    const kwHit = (keyword && keyword.length > 1 && hook.indexOf(keyword) >= 0) ||
+      /용궁사|소원|연등|108|로또|복채|사주|만세력|행운|하루담|일기|음성|기록/.test(hook);
+    add(kwHit, 'anRKeyword', 5);
+    add(findBanned(hook).length === 0, 'anRNoBanned', 4);
+    if (!reasons.length) reasons.push('anRLen');
+    return { score: Math.max(55, Math.min(99, Math.round(score))), reasons: reasons.slice(0, 4) };
+  }
+
+  /* 스마트 로컬 엔진 — 카테고리·무드·키워드로 플랫폼별 훅/태그 5개 생성 */
+  function buildAnalysis(catKey, summary, keyword, frames, engine, model) {
+    const cat = AN_CATS[catKey] || AN_CATS.general;
+    const kw = String(keyword || '').trim();
+    const ko = state.lang === 'ko';
+    const kwText = catKey === 'general' ? (kw || fileNameSubject(state.video.name) || (ko ? '이 영상' : 'this clip')) : kw;
+    const c = {
+      ko, kw, kwText,
+      kwTag: tagFromKeyword(catKey === 'general' ? (kw || fileNameSubject(state.video.name) || '숏폼') : kw),
+      mood: summary,
+      moodEmoji: summary.bright === 'dark' ? '🌙' : summary.bright === 'bright' ? '🌤' : '✨',
+      brightWord: summary.bright === 'dark' ? (ko ? '어두운' : 'dark') : summary.bright === 'bright' ? (ko ? '밝은' : 'bright') : (ko ? '은은한' : 'soft'),
+      tempoWord: summary.tempo === 'fast' ? (ko ? '빠른' : 'fast') : summary.tempo === 'slow' ? (ko ? '잔잔한' : 'calm') : (ko ? '보통' : 'steady')
+    };
+    const tagDefs = catKey === 'general' ? generalTags(c.kwTag) : cat.tags;
+    const platforms = {};
+    for (const p of PLATFORM_IDS) {
+      const fn = (cat.hooks && cat.hooks[p]) || AN_CATS.general.hooks[p];
+      let hooks = (fn(c) || []).map((h) => normalizeHook(p, h)).filter(Boolean);
+      hooks = hooks.filter((h, i) => hooks.indexOf(h) === i);
+      if (!hooks.length) hooks = [normalizeHook(p, kwText)];
+      const defs = tagDefs[p] || {};
+      const used = new Set();
+      const tags = AN_ROLES.map((role) => {
+        const pool = (defs[role] || []).map(cleanTag).filter(Boolean).filter((v, i, arr) => arr.indexOf(v) === i);
+        if (!pool.length) pool.push(cleanTag(role === 'brand' ? '원철프로그램연구소' : '숏폼'));
+        let pick = 0;
+        while (pick < pool.length && used.has(pool[pick])) pick++;
+        if (pick >= pool.length) {
+          let n = 2, cand = pool[0] + n;
+          while (used.has(cand)) { n++; cand = pool[0] + n; }
+          pool.push(cand); pick = pool.length - 1;
+        }
+        used.add(pool[pick]);
+        return { role, tag: pool[pick], pool, idx: pick };
+      });
+      const sc = scoreHookFor(p, hooks[0], catKey, kw);
+      platforms[p] = { hook: hooks[0], hooks, hookIdx: 0, tags, score: sc.score, reasons: sc.reasons };
+    }
+    return {
+      at: new Date().toISOString(),
+      lang: state.lang, engine: engine || 'local', model: model || '', note: '', noteKind: '',
+      keyword: kw, cat: catKey,
+      summary: { lum: r3(summary.lum), sat: r3(summary.sat), warm: r3(summary.warm), motion: r3(summary.motion), spread: r3(summary.spread), bright: summary.bright, tone: summary.tone, satLv: summary.satLv, tempo: summary.tempo },
+      w: state.video.width, h: state.video.height, dur: state.video.duration, fileName: state.video.name,
+      frames: (frames || []).map((f) => ({ t: f.t, lum: f.lum, sat: f.sat, warm: f.warm, diff: f.diff, dataUrl: f.dataUrl })),
+      xAll: false, thAll: false,
+      applied: { youtube: false, instagram: false, tiktok: false, x: false, threads: false },
+      platforms
+    };
+  }
+
+  /* ── 선택형 AI 정밀 분석 (운영 중인 무료 AI 프록시 · Gemini 키는 서버에만) ── */
+  function extractJsonLoose(txt) {
+    let s = String(txt || '').trim();
+    s = s.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    try { return JSON.parse(s); } catch (e) { /* fallthrough */ }
+    const a = s.indexOf('{'), b = s.lastIndexOf('}');
+    if (a >= 0 && b > a) { try { return JSON.parse(s.slice(a, b + 1)); } catch (e2) { /* noop */ } }
+    return null;
+  }
+
+  function getAiClientId() {
+    if (state.aiClientId && /^[A-Za-z0-9_-]{8,64}$/.test(state.aiClientId)) return state.aiClientId;
+    let id = '';
+    try {
+      if (window.crypto && crypto.getRandomValues) {
+        const a = new Uint8Array(10);
+        crypto.getRandomValues(a);
+        for (let i = 0; i < a.length; i++) id += ('0' + a[i].toString(16)).slice(-2);
+      }
+    } catch (e) { /* noop */ }
+    if (!id) id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    id = 'mp-' + String(id).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20);
+    state.aiClientId = id;
+    save();
+    return id;
+  }
+
+  function buildAiPrompt(summary, keyword, catKey) {
+    const lab = moodLabels(summary);
+    return [
+      '너는 한국 숏폼 마케팅·알고리즘 전문가다. 아래 영상 정보와 프레임 이미지 5장을 보고, 5개 플랫폼에 각각 "서로 다른" 제목/첫 줄 훅과 해시태그 5개를 만들어라.',
+      '',
+      `[영상] 파일명: ${state.video.name || '-'} · ${state.video.width}×${state.video.height} · ${state.video.duration}초 · 카테고리 추정: ${t(AN_CAT_LABEL[catKey] || 'anCatGeneral')}`,
+      `[프레임 분석] 밝기 ${Math.round(summary.lum * 100)}%(${lab.bright}) · ${lab.tone} · ${lab.sat} · ${lab.tempo}`,
+      keyword ? `[핵심 한 줄/대사 키워드] ${keyword}` : '[핵심 한 줄/대사 키워드] 없음',
+      '',
+      '플랫폼별 규칙:',
+      '1) youtube: 검색 키워드 + 호기심/질문형 제목, 끝에 #Shorts 포함, 100자 이내.',
+      '2) instagram: 공감·감성 무드 첫 줄 + "• "로 시작하는 짧은 줄 2개(마지막은 저장 유도), 260자 이내.',
+      '3) tiktok: 초단문 구어체 반전/질문형, 1~2줄, 60자 안팎, 댓글 유도.',
+      '4) x: 담백·직설·위트 있는 1~2줄 요약, 130자 이내(해시태그 제외).',
+      '5) threads: 진솔한 경험담/수다 톤 + 질문으로 끝나는 2~3줄, 300자 이내.',
+      '해시태그 규칙: 각 플랫폼 정확히 5개, # 없이 단어만. 역할 배분 = 대형 확산 1 + 핵심 키워드 2 + 틈새 1 + 브랜드 1. 플랫폼끼리 태그가 겹치지 않게 최소화.',
+      '금지어(절대 쓰지 마라): 당첨 보장, 당첨 확정, 100%, 무조건, 적중, 보장, 확정, 당첨, 예측, 대박, 인생역전. 복채로또 계열은 "재미로 보는 참고용" 톤 유지.',
+      '반드시 아래 JSON 스키마만 출력:',
+      '{"platforms":{"youtube":{"hook":"...","tags":["...","...","...","...","..."]},"instagram":{"hook":"...","tags":[...]},"tiktok":{"hook":"...","tags":[...]},"x":{"hook":"...","tags":[...]},"threads":{"hook":"...","tags":[...]}}}'
+    ].join('\n');
+  }
+
+  function mergeAiPlatform(base, p, raw, catKey, kw) {
+    const pl = base.platforms[p];
+    if (!pl || !raw) return;
+    const hook = normalizeHook(p, typeof raw.hook === 'string' ? raw.hook : '');
+    if (hook) { pl.hooks[0] = hook; pl.hook = hook; pl.hookIdx = 0; }
+    if (Array.isArray(raw.tags)) {
+      const cleaned = raw.tags.map((x) => cleanTag(typeof x === 'string' ? x : (x && (x.tag || x.name)) || '')).filter(Boolean);
+      const uniq = [];
+      cleaned.forEach((x) => { if (uniq.indexOf(x) < 0 && uniq.length < 5) uniq.push(x); });
+      const fallbackPool = pl.tags.map((t2) => t2.pool).reduce((a, b) => a.concat(b), []);
+      for (let i = 0; i < fallbackPool.length && uniq.length < 5; i++) { if (uniq.indexOf(fallbackPool[i]) < 0) uniq.push(fallbackPool[i]); }
+      if (uniq.length === 5) {
+        pl.tags = pl.tags.map((tg, i) => ({ role: tg.role, tag: uniq[i], idx: 0, pool: [uniq[i]].concat(tg.pool.filter((x) => x !== uniq[i])) }));
+      }
+    }
+    const sc = scoreHookFor(p, pl.hook, catKey, kw);
+    pl.score = sc.score; pl.reasons = sc.reasons;
+  }
+
+  async function analyzeWithAI(frames, summary, keyword, catKey) {
+    const cid = getAiClientId();
+    const parts = [{ text: buildAiPrompt(summary, keyword, catKey) }];
+    (frames || []).filter((f) => f.dataUrl).slice(0, 5).forEach((fr) => {
+      const i = fr.dataUrl.indexOf(',');
+      if (i > 0) parts.push({ inlineData: { mimeType: 'image/jpeg', data: fr.dataUrl.slice(i + 1) } });
+    });
+    const body = {
+      contents: [{ role: 'user', parts }],
+      generationConfig: { temperature: 0.65, maxOutputTokens: 2048, responseMimeType: 'application/json' }
+    };
+    const err = (code, msg) => { const e = new Error(code); e.userMessage = msg; return e; };
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = setTimeout(() => { try { if (ctrl) ctrl.abort(); } catch (e) { /* noop */ } }, AI_PROXY.timeoutMs);
+    let res, txt;
+    try {
+      res = await fetch(AI_PROXY.url, {
+        method: 'POST',
+        signal: ctrl ? ctrl.signal : undefined,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Client-Id': cid,
+          'X-App': AI_PROXY.app,
+          'X-App-Version': '1.1.0',
+          'X-App-Token': AI_PROXY.appToken
+        },
+        body: JSON.stringify(body)
+      });
+      txt = await res.text();
+    } catch (e) {
+      clearTimeout(timer);
+      const aborted = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || '')));
+      throw err('net', aborted ? t('anAiTimeout') : t('anAiFailShort'));
+    }
+    clearTimeout(timer);
+    let j = null;
+    try { j = JSON.parse(txt); } catch (e) { /* noop */ }
+    if (!res.ok || !j || !j.ok) {
+      const code = (j && j.error && j.error.code) || '';
+      if (code === 'DAILY_LIMIT') throw err('limit', t('anAiLimit'));
+      if (res.status === 429 || res.status === 503 || code === 'BUSY') throw err('busy', t('anAiBusy'));
+      if (res.status === 504 || code === 'TIMEOUT') throw err('timeout', t('anAiTimeout'));
+      throw err('http', `HTTP ${res.status}`);
+    }
+    const env = extractJsonLoose(j.text);
+    const partsOut = ((((env || {}).candidates || [])[0] || {}).content || {}).parts || [];
+    const answer = partsOut.map((p) => (p && p.text) || '').join('').trim();
+    const data = extractJsonLoose(answer);
+    if (!data || !data.platforms) throw err('parse', '응답 해석 실패');
+    const base = buildAnalysis(catKey, summary, keyword, frames, 'ai', j.model || 'gemini');
+    PLATFORM_IDS.forEach((p) => mergeAiPlatform(base, p, data.platforms[p], catKey, keyword));
+    base.aiQuota = j.quota || null;
+    base.engine = 'ai';
+    return base;
+  }
+
+  function anyApplied() {
+    const a = state.analysis;
+    if (!a || !a.applied) return 0;
+    return PLATFORM_IDS.filter((p) => a.applied[p]).length;
+  }
+
+  async function runAnalysis() {
+    if (analysisBusy) return;
+    if (state.video.source === 'none') { toast(t('anNoVideo')); return; }
+    analysisBusy = true;
+    const btn = els.btnAnalyze;
+    const label = btn.querySelector('span');
+    btn.disabled = true;
+    btn.classList.add('busy');
+    if (label) label.textContent = t('anBtnBusy');
+    try {
+      let frames = [];
+      try { frames = await captureFrames(els.videoPreview); } catch (e) { frames = []; }
+      const summary = summarizeFrames(frames);
+      const kw = (els.anKeyword.value || '').trim();
+      state.analysisKeyword = kw;
+      const catKey = detectCategory(state.video.sampleId, state.video.name, kw);
+      const prev = state.analysis;
+      const prevApplied = prev && prev.applied ? Object.assign({}, prev.applied) : null;
+      const prevXAll = prev ? !!prev.xAll : false;
+      const prevThAll = prev ? !!prev.thAll : false;
+      let result = buildAnalysis(catKey, summary, kw, frames, 'local', '');
+      if (state.aiAnalysis) {
+        try {
+          const aiRes = await analyzeWithAI(frames, summary, kw, catKey);
+          result = aiRes;
+          result.note = t('anAiUsed', { model: aiRes.model || 'Gemini' });
+          result.noteKind = 'ai';
+        } catch (e2) {
+          result.note = t('anAiFallback', { reason: (e2 && e2.userMessage) || t('anAiFailShort') });
+          result.noteKind = 'fallback';
+        }
+      }
+      result.xAll = prevXAll;
+      result.thAll = prevThAll;
+      if (prevApplied) PLATFORM_IDS.forEach((p) => { result.applied[p] = !!prevApplied[p]; });
+      state.analysis = result;
+      save();
+      renderAnalysis();
+      if (anyApplied()) { syncBaseTitleFromAnalysis(); syncFormInputs(); regenFromAnalysis(); }
+      toast(t('anDoneToast'));
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove('busy');
+      if (label) label.textContent = t('anBtn');
+      analysisBusy = false;
+    }
+  }
+
+  /* ── 분석 결과 렌더링 ── */
+  function renderAnCard(p, a) {
+    const m = PLATFORM_META[p];
+    const pl = a.platforms[p];
+    const isApplied = !!(a.applied && a.applied[p]);
+    const tagHtml = (pl.tags || []).map((tg, i) => `<span class="an-tag${isApplied ? ' on' : ''}" data-role="${esc(tg.role)}" data-platform="${p}" data-idx="${i}">
+        <button type="button" class="an-tag-main" data-action="an-swap-tag" data-platform="${p}" data-idx="${i}" title="${esc(t('anTagSwapTitle'))}"><span class="an-tag-hash">#</span><span class="an-tag-text">${esc(tg.tag)}</span><em class="an-role r-${esc(tg.role)}">${esc(t(AN_ROLE_LABEL[tg.role] || 'anRoleNiche'))}</em></button>
+        <button type="button" class="an-tag-edit" data-action="an-edit-tag" data-platform="${p}" data-idx="${i}" aria-label="${esc(t('anTagEditAria'))}">✎</button>
+      </span>`).join('');
+    const isYt = p === 'youtube';
+    const hookLabel = isYt ? t('anHookLabelYt') : t('anHookLabel');
+    const hookLen = chars(pl.hook).length;
+    const diffText = isYt ? `${hookLen}/100` : (p === 'x' ? t('xCounter', { w: xWeighted(pl.hook), r: hookLen }) : `${hookLen}`);
+    let opt;
+    if (p === 'x') {
+      opt = `<label class="an-opt"><span class="switch sm"><input type="checkbox" data-action="an-all-tags" data-platform="x" ${a.xAll ? 'checked' : ''} aria-label="${esc(t('anAllTagsX'))}"><span></span></span><span>${esc(t('anAllTagsX'))}</span></label><span class="an-opt-note">${esc(t('anTagNoteX'))}</span>`;
+    } else if (p === 'threads') {
+      opt = `<label class="an-opt"><span class="switch sm"><input type="checkbox" data-action="an-all-tags" data-platform="threads" ${a.thAll ? 'checked' : ''} aria-label="${esc(t('anAllTagsTh'))}"><span></span></span><span>${esc(t('anAllTagsTh'))}</span></label><span class="an-opt-note">${esc(t('anTagNoteTh'))}</span>`;
+    } else {
+      opt = `<span class="an-opt-note">${esc(t('anTagNote'))}</span>`;
+    }
+    const hookField = `<textarea id="an-hook-${p}" class="an-hook" rows="${p === 'youtube' || p === 'x' ? 2 : 3}" data-action="an-hook" data-platform="${p}" spellcheck="false">${esc(pl.hook)}</textarea>`;
+    return `<article class="an-card${isApplied ? ' applied' : ''}" id="an-card-${p}" data-platform="${p}">
+      <div class="an-card-head">
+        <span class="pmark ${m.mark}">${m.markText}</span>
+        <div class="an-card-title">
+          <span class="an-name">${esc(m.name)}</span>
+          <span class="an-focus">${esc(t(AN_FOCUS_KEY[p]))}</span>
+        </div>
+        <span class="an-score" id="an-score-${p}"><b>${pl.score}</b>${esc(t('anScoreUnit'))}</span>
+      </div>
+      <div class="an-strat-row">
+        <span class="an-strat">🎯 ${esc(t(AN_STRAT_KEY[p]))}</span>
+        <span class="an-reasons" id="an-reasons-${p}">${(pl.reasons || []).map((r) => `<span class="an-reason">${esc(t(r))}</span>`).join('')}</span>
+      </div>
+      <div class="an-hook-wrap">
+        <label class="an-lbl" for="an-hook-${p}">${esc(hookLabel)}</label>
+        ${hookField}
+        <div class="an-hook-meta">
+          <span class="an-diff" id="an-diff-${p}">${esc(diffText)}</span>
+          <button type="button" class="btn-ghost-mini" data-action="an-alt-hook" data-platform="${p}">↻ ${esc(t('anAltHook'))}</button>
+        </div>
+      </div>
+      <div class="an-tags" role="group" aria-label="hashtags">${tagHtml}</div>
+      <div class="an-card-foot">
+        ${opt}
+        <button type="button" class="btn-secondary an-apply-one${isApplied ? ' applied' : ''}" data-action="an-apply-one" data-platform="${p}">${isApplied ? '✓ ' + esc(t('anAppliedOne')) : esc(t('anApplyOne'))}</button>
+      </div>
+    </article>`;
+  }
+
+  function renderAnalysis() {
+    const a = state.analysis;
+    if (!els.anResult) return;
+    if (!a) {
+      els.anEmpty.hidden = false;
+      els.anResult.hidden = true;
+      els.anPlatforms.innerHTML = '';
+      return;
+    }
+    els.anEmpty.hidden = true;
+    els.anResult.hidden = false;
+    els.anEngine.textContent = a.engine === 'ai'
+      ? '🤖 ' + t('anEngineAi', { model: a.model || 'Gemini' })
+      : '🎯 ' + t('anEngineLocal');
+    const frames = a.frames || [];
+    if (frames.length) {
+      els.anFrames.innerHTML = frames.map((f, i) => `<figure class="an-frame">
+          <img src="${esc(f.dataUrl)}" alt="${esc(t('anFrameAlt', { n: i + 1 }))}" loading="lazy">
+          <figcaption>${esc(t('anFrameCap', { t: Number(f.t).toFixed(1), b: Math.round((Number(f.lum) || 0) * 100) }))}</figcaption>
+        </figure>`).join('');
+    } else {
+      els.anFrames.innerHTML = `<p class="an-frames-none">${esc(t('anFramesNone'))}</p>`;
+    }
+    const lab = moodLabels(a.summary || {});
+    const ratio = a.w && a.h ? ratioLabel(a.w, a.h) : '–';
+    const chips = [
+      '🏷 ' + t('anCatChip', { v: t(AN_CAT_LABEL[a.cat] || 'anCatGeneral') }),
+      '🎨 ' + t('anMoodChip', { v: lab.bright + ' · ' + lab.tone }),
+      '🌈 ' + t('anToneChip', { v: lab.sat }),
+      '⚡ ' + t('anTempoChip', { v: lab.tempo }),
+      '📐 ' + (a.w ? `${a.w}×${a.h} · ${ratio} · ${Number(a.dur || 0).toFixed(1)}${t('unitSec')}` : '–')
+    ];
+    els.anChips.innerHTML = chips.map((c) => `<span class="an-chip">${esc(c)}</span>`).join('');
+    if (a.note) {
+      els.anNote.hidden = false;
+      els.anNote.textContent = a.note;
+      els.anNote.className = 'an-note' + (a.noteKind === 'fallback' ? ' warn' : '');
+    } else {
+      els.anNote.hidden = true;
+      els.anNote.textContent = '';
+    }
+    const napp = anyApplied();
+    els.anAppliedChip.hidden = napp === 0;
+    els.btnUnapply.hidden = napp === 0;
+    if (napp) els.anAppliedChip.textContent = '✅ ' + t('anAppliedChip', { n: napp });
+    els.anPlatforms.innerHTML = PLATFORM_IDS.map((p) => renderAnCard(p, a)).join('');
+  }
+
+  function updateAnalysisHookDom(p) {
+    const a = state.analysis;
+    if (!a) return;
+    const pl = a.platforms[p];
+    const diff = $('an-diff-' + p);
+    if (diff) diff.textContent = p === 'youtube' ? `${chars(pl.hook).length}/100` : (p === 'x' ? t('xCounter', { w: xWeighted(pl.hook), r: chars(pl.hook).length }) : `${chars(pl.hook).length}`);
+    const sc = scoreHookFor(p, pl.hook, a.cat, a.keyword);
+    pl.score = sc.score; pl.reasons = sc.reasons;
+    const scEl = $('an-score-' + p);
+    if (scEl) scEl.innerHTML = `<b>${pl.score}</b>${esc(t('anScoreUnit'))}`;
+    const rsEl = $('an-reasons-' + p);
+    if (rsEl) rsEl.innerHTML = pl.reasons.map((r) => `<span class="an-reason">${esc(t(r))}</span>`).join('');
+    const card = $('an-card-' + p);
+    if (card) card.classList.toggle('applied', !!(a.applied && a.applied[p]));
+  }
+
+  function regenFromAnalysis() {
+    if (!state.analysis) return;
+    state.generated = generateCopy(state.form);
+    save();
+    renderEditors();
+    renderPreviews();
+    refreshBanned();
+    renderQueueBtn();
+  }
+
+  function swapAnalysisTag(p, idx) {
+    const a = state.analysis;
+    if (!a) return;
+    const pl = a.platforms[p];
+    const cur = pl.tags[idx];
+    if (!cur) return;
+    const used = new Set(pl.tags.map((t2, i) => (i === idx ? null : t2.tag)).filter(Boolean));
+    const pool = cur.pool && cur.pool.length ? cur.pool : [cur.tag];
+    let next = cur.tag, nextIdx = cur.idx;
+    for (let k = 1; k <= pool.length; k++) {
+      const ci = (Math.max(0, cur.idx) + k) % pool.length;
+      const cand = pool[ci];
+      if (cand && cand !== cur.tag && !used.has(cand)) { next = cand; nextIdx = ci; break; }
+    }
+    if (next === cur.tag) { toast(t('anTagNoAlt')); return; }
+    cur.tag = next; cur.idx = nextIdx;
+    save();
+    renderAnalysis();
+    if (a.applied && a.applied[p]) regenFromAnalysis();
+    toast(t('anTagSwapToast', { tag: '#' + next }));
+  }
+
+  function commitTagEdit(p, idx, raw) {
+    const a = state.analysis;
+    if (!a) return;
+    const pl = a.platforms[p];
+    const cur = pl.tags[idx];
+    if (!cur) return;
+    const tag = cleanTag(raw);
+    if (!tag) { renderAnalysis(); return; }
+    if (pl.tags.some((t2, i) => i !== idx && t2.tag === tag)) { toast(t('anTagDupToast')); renderAnalysis(); return; }
+    cur.tag = tag;
+    cur.idx = cur.pool.indexOf(tag);
+    if (cur.idx < 0) cur.idx = 0;
+    save();
+    renderAnalysis();
+    if (a.applied && a.applied[p]) regenFromAnalysis();
+    toast(t('anTagSwapToast', { tag: '#' + tag }));
+  }
+
+  function openTagEdit(p, idx, btn) {
+    const chip = btn.closest('.an-tag');
+    const a = state.analysis;
+    if (!chip || !a || !a.platforms[p] || !a.platforms[p].tags[idx]) return;
+    const cur = a.platforms[p].tags[idx];
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'an-tag-input';
+    input.maxLength = 24;
+    input.value = '#' + cur.tag;
+    input.setAttribute('data-action', 'an-tag-input');
+    input.setAttribute('data-platform', p);
+    input.setAttribute('data-idx', String(idx));
+    input.setAttribute('aria-label', t('anTagEditAria'));
+    chip.innerHTML = '';
+    chip.appendChild(input);
+    try { input.focus(); input.select(); } catch (e) { /* noop */ }
+    let done = false;
+    const commit = (ok) => {
+      if (done) return;
+      done = true;
+      if (ok) commitTagEdit(p, idx, input.value); else renderAnalysis();
+    };
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); commit(true); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); commit(false); }
+    });
+    input.addEventListener('blur', () => commit(true));
+  }
+
+  function cycleAnalysisHook(p) {
+    const a = state.analysis;
+    if (!a) return;
+    const pl = a.platforms[p];
+    if (!pl.hooks || pl.hooks.length < 2) { toast(t('anTagNoAlt')); return; }
+    pl.hookIdx = (pl.hookIdx + 1) % pl.hooks.length;
+    pl.hook = pl.hooks[pl.hookIdx];
+    save();
+    renderAnalysis();
+    if (a.applied && a.applied[p]) regenFromAnalysis();
+    toast(t('anAltHookToast'));
+  }
+
+  function syncBaseTitleFromAnalysis() {
+    const a = state.analysis;
+    if (!a) return;
+    let src = '';
+    if (a.applied && a.applied.youtube && a.platforms.youtube) src = a.platforms.youtube.hook;
+    if (!src) {
+      const first = PLATFORM_IDS.find((p) => a.applied && a.applied[p]);
+      if (first && a.platforms[first]) src = a.platforms[first].hook;
+    }
+    if (!src) return;
+    let base = sanitize(src).replace(/#Shorts/gi, '').split('\n')[0].trim();
+    base = base.replace(/^[•\s]+/, '');
+    state.form.title = clampText(base, 200);
+  }
+
+  function applyAnalysisCommon() {
+    const a = state.analysis;
+    const cat = AN_CATS[a.cat] || AN_CATS.general;
+    if (a.cat !== 'general' && cat.brand) state.form.brand = cat.brand;
+    if (cat.desc && (!state.form.description.trim() || state.analysisAutoDesc)) {
+      state.form.description = cat.desc;
+      state.analysisAutoDesc = true;
+    }
+    syncBaseTitleFromAnalysis();
+    syncFormInputs();
+    regenFromAnalysis();
+    renderAnalysis();
+  }
+
+  function applyAnalysisAll() {
+    const a = state.analysis;
+    if (!a) { toast(t('anEmpty')); return; }
+    PLATFORM_IDS.forEach((p) => { a.applied[p] = true; });
+    applyAnalysisCommon();
+    toast(t('anApplyAllToast'));
+  }
+
+  function applyAnalysisPlatform(p) {
+    const a = state.analysis;
+    if (!a) { toast(t('anEmpty')); return; }
+    a.applied[p] = true;
+    applyAnalysisCommon();
+    toast(t('anApplyOneToast', { platform: PLATFORM_META[p].name }));
+  }
+
+  function unapplyAnalysis() {
+    const a = state.analysis;
+    if (!a) return;
+    PLATFORM_IDS.forEach((p) => { a.applied[p] = false; });
+    regenFromAnalysis();
+    renderAnalysis();
+    toast(t('anUnapplyToast'));
+  }
+
+  function clearAnalysis() {
+    if (!state.analysis) return;
+    state.analysis = null;
+  }
+
+  /* ════════════════════════════════════════════════════════════════
    * 7. 폼 · 브랜드 UI
    * ════════════════════════════════════════════════════════════════ */
   function syncFormInputs() {
@@ -995,6 +2269,13 @@
    * 8. 플랫폼별 문구 편집 카드
    * ════════════════════════════════════════════════════════════════ */
   const EDITOR_NOTE = { youtube: 'noteYt', instagram: 'noteIg', tiktok: 'noteTt', x: 'noteX', threads: 'noteTh' };
+  const EDITOR_NOTE_AN = { youtube: 'noteYtAn', instagram: 'noteIgAn', tiktok: 'noteTtAn', x: 'noteXAn', threads: 'noteThAn' };
+
+  function editorNoteKey(p) {
+    const a = state.analysis;
+    if (a && a.applied && a.applied[p] && a.platforms && a.platforms[p] && a.platforms[p].hook) return EDITOR_NOTE_AN[p];
+    return EDITOR_NOTE[p];
+  }
 
   function renderEditors() {
     const g = state.generated;
@@ -1030,7 +2311,7 @@
             <span class="pmark ${m.mark}">${m.markText}</span>
             <div class="editor-title-text">
               <span class="editor-name">${esc(m.name)}</span>
-              <span class="editor-note">${esc(t(EDITOR_NOTE[p]))}</span>
+              <span class="editor-note">${esc(t(editorNoteKey(p)))}</span>
             </div>
           </div>
           <label class="switch" title="${esc(t('toggleAria'))}"><input type="checkbox" data-action="toggle" data-platform="${p}" ${on ? 'checked' : ''} aria-label="${esc(m.name)} ${esc(t('toggleAria'))}"><span></span></label>
@@ -1297,7 +2578,7 @@
     const brand = getBrandInfo();
     const v = state.video;
     const pack = {
-      app: '멀티포스트 스튜디오 v1.0',
+      app: '멀티포스트 스튜디오 v1.1',
       exportedAt: new Date().toISOString(),
       language: state.lang,
       mode: 'manual-copy + simulation queue (no upload performed)',
@@ -1318,6 +2599,22 @@
         ratio: v.width ? ratioLabel(v.width, v.height) : null,
         is9x16: v.width ? Math.abs(v.width / v.height - 9 / 16) <= 0.02 : null
       },
+      analysis: state.analysis ? {
+        engine: state.analysis.engine || 'local',
+        model: state.analysis.model || '',
+        category: state.analysis.cat || 'general',
+        keyword: state.analysis.keyword || '',
+        summary: state.analysis.summary || null,
+        applied: state.analysis.applied || null,
+        xAll: !!state.analysis.xAll,
+        thAll: !!state.analysis.thAll,
+        honestNote: 'smart local analysis from captured frame color/tempo, length and file name (not OCR/speech recognition)',
+        platforms: PLATFORM_IDS.reduce((o, p) => {
+          const pl = state.analysis.platforms && state.analysis.platforms[p];
+          if (pl) o[p] = { hook: pl.hook, tags: (pl.tags || []).map((x) => '#' + x.tag), score: pl.score };
+          return o;
+        }, {})
+      } : null,
       platforms: {}
     };
     for (const p of PLATFORM_IDS) {
@@ -1341,7 +2638,7 @@
   function buildTxt(pack) {
     const ko = state.lang === 'ko';
     const L = [];
-    L.push('▶ 멀티포스트 스튜디오 v1.0 — ' + (ko ? '발행 패키지' : 'Post pack'));
+    L.push('▶ 멀티포스트 스튜디오 v1.1 — ' + (ko ? '발행 패키지' : 'Post pack'));
     L.push((ko ? '내보낸 시각' : 'Exported') + ': ' + new Date().toLocaleString(ko ? 'ko-KR' : 'en-US'));
     L.push((ko ? '원본 제목' : 'Source title') + ': ' + pack.source.title);
     L.push((ko ? '브랜드' : 'Brand') + ': ' + pack.source.brandName + ' (' + pack.source.brand + ')');
@@ -1350,6 +2647,16 @@
       L.push((ko ? '영상' : 'Video') + `: ${pack.video.name} · ${pack.video.width}×${pack.video.height} · ${pack.video.durationSec}${t('unitSec')} · ${pack.video.sizeMB} MB · ${pack.video.ratio}`);
     }
     L.push((ko ? '모드' : 'Mode') + ': ' + (ko ? '문구 복사 + 업로드 창 열기(반자동) · 예약은 시뮬레이션' : 'Copy + open upload page (semi-auto) · queue is simulated'));
+    if (pack.analysis) {
+      L.push('');
+      L.push('── ' + (ko ? '영상 분석 — 플랫폼별 맞춤 제목·해시태그 5개' : 'Video analysis — per-platform title & 5 hashtags') + ' ──');
+      for (const p of PLATFORM_IDS) {
+        const d = pack.analysis.platforms[p];
+        if (!d) continue;
+        L.push(`[${PLATFORM_META[p].name}] ${String(d.hook || '').split('\n')[0]}`);
+        L.push('  ' + (d.tags || []).join(' '));
+      }
+    }
     L.push('');
     for (const p of PLATFORM_IDS) {
       const d = pack.platforms[p];
@@ -1496,7 +2803,7 @@
   function buildEnvTemplate() {
     const ko = state.lang === 'ko';
     const lines = [];
-    lines.push(ko ? '# 멀티포스트 스튜디오 v1.0 — API 키 템플릿' : '# Multipost Studio v1.0 — API key template');
+    lines.push(ko ? '# 멀티포스트 스튜디오 v1.1 — API 키 템플릿' : '# Multipost Studio v1.1 — API key template');
     lines.push(ko ? '# 이 파일을 api-server/.env 로 복사한 뒤 값을 채우세요. 비워 두면 dry-run(시뮬레이션)으로 동작합니다.' : '# Copy this file to api-server/.env and fill the values. Leave blank for dry-run mode.');
     lines.push('');
     for (const p of PLATFORM_IDS) {
@@ -1553,7 +2860,7 @@
 
   function updateStaticTexts() {
     document.documentElement.lang = state.lang === 'ko' ? 'ko' : 'en';
-    document.title = state.lang === 'ko' ? '멀티포스트 스튜디오 v1.0' : 'Multipost Studio v1.0';
+    document.title = state.lang === 'ko' ? '멀티포스트 스튜디오 v1.1' : 'Multipost Studio v1.1';
     document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.getAttribute('data-i18n')); });
     document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => { el.setAttribute('placeholder', t(el.getAttribute('data-i18n-placeholder'))); });
     document.querySelectorAll('.lang-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.lang === state.lang));
@@ -1566,6 +2873,7 @@
     updateStaticTexts();
     renderVideoMeta();
     renderDiagnostics();
+    renderAnalysis();
     refreshBanned();
     renderEditors();
     renderPreviews();
@@ -1622,9 +2930,67 @@
       if (b) loadPreset(b.dataset.preset);
     });
 
+    /* v1.1 영상 분석 → 플랫폼별 제목/해시태그 5개 */
+    els.anKeyword.addEventListener('input', () => { state.analysisKeyword = els.anKeyword.value; save(); });
+    els.anKeyword.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); runAnalysis(); }
+    });
+    els.btnAnalyze.addEventListener('click', runAnalysis);
+    els.anAiToggle.addEventListener('change', () => {
+      state.aiAnalysis = els.anAiToggle.checked;
+      save();
+      if (state.aiAnalysis) toast(t('anAiOnToast'));
+    });
+    els.btnApplyAll.addEventListener('click', applyAnalysisAll);
+    els.btnUnapply.addEventListener('click', unapplyAnalysis);
+    els.anPlatforms.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-action]');
+      if (!b) return;
+      const p = b.dataset.platform;
+      const idx = Number(b.dataset.idx);
+      if (b.dataset.action === 'an-swap-tag') swapAnalysisTag(p, idx);
+      else if (b.dataset.action === 'an-edit-tag') openTagEdit(p, idx, b);
+      else if (b.dataset.action === 'an-alt-hook') cycleAnalysisHook(p);
+      else if (b.dataset.action === 'an-apply-one') applyAnalysisPlatform(p);
+    });
+    els.anPlatforms.addEventListener('input', (e) => {
+      const el = e.target;
+      if (!el || !el.dataset || el.dataset.action !== 'an-hook') return;
+      const a = state.analysis;
+      if (!a || !a.platforms[el.dataset.platform]) return;
+      const p = el.dataset.platform;
+      a.platforms[p].hook = el.value;
+      updateAnalysisHookDom(p);
+      save();
+      if (a.applied && a.applied[p]) regenFromAnalysis();
+    });
+    els.anPlatforms.addEventListener('change', (e) => {
+      const el = e.target;
+      if (!el || !el.dataset) return;
+      const a = state.analysis;
+      if (!a) return;
+      if (el.dataset.action === 'an-all-tags') {
+        const p = el.dataset.platform;
+        if (p === 'x') a.xAll = el.checked; else if (p === 'threads') a.thAll = el.checked;
+        save();
+        if (a.applied && a.applied[p]) regenFromAnalysis();
+        renderAnalysis();
+      } else if (el.dataset.action === 'an-hook') {
+        const p = el.dataset.platform;
+        if (!a.platforms[p]) return;
+        const norm = normalizeHook(p, el.value);
+        if (norm && norm !== el.value) {
+          a.platforms[p].hook = norm;
+          save();
+          renderAnalysis();
+          if (a.applied && a.applied[p]) regenFromAnalysis();
+        }
+      }
+    });
+
     /* 입력 폼 */
     els.inTitle.addEventListener('input', () => { state.form.title = els.inTitle.value; save(); refreshBanned(); });
-    els.inDesc.addEventListener('input', () => { state.form.description = els.inDesc.value; save(); refreshBanned(); });
+    els.inDesc.addEventListener('input', () => { state.form.description = els.inDesc.value; state.analysisAutoDesc = false; save(); refreshBanned(); });
     els.inLink.addEventListener('input', () => { state.form.link = els.inLink.value; save(); });
     els.inCustomBrand.addEventListener('input', () => { state.form.customBrand = els.inCustomBrand.value; save(); });
     els.brandRow.addEventListener('click', (e) => {
@@ -1752,6 +3118,9 @@
       videoEmpty: $('videoEmpty'), videoSrcBadge: $('videoSrcBadge'), videoName: $('videoName'), presetRow: $('presetRow'),
       statRes: $('statRes'), statDur: $('statDur'), statSize: $('statSize'), statRatio: $('statRatio'),
       diagEmpty: $('diagEmpty'), diagList: $('diagList'),
+      anKeyword: $('anKeyword'), btnAnalyze: $('btnAnalyze'), anAiToggle: $('anAiToggle'), anEmpty: $('anEmpty'), anResult: $('anResult'),
+      anEngine: $('anEngine'), anFrames: $('anFrames'), anChips: $('anChips'), anNote: $('anNote'),
+      btnApplyAll: $('btnApplyAll'), anAppliedChip: $('anAppliedChip'), btnUnapply: $('btnUnapply'), anPlatforms: $('anPlatforms'),
       inTitle: $('inTitle'), inDesc: $('inDesc'), inLink: $('inLink'), inCustomBrand: $('inCustomBrand'), brandRow: $('brandRow'),
       bannedBox: $('bannedBox'), btnConvert: $('btnConvert'),
       editEmpty: $('editEmpty'), editorGrid: $('editorGrid'),
@@ -1771,6 +3140,8 @@
 
     /* 폼·예약 입력 복원 */
     syncFormInputs();
+    els.anKeyword.value = state.analysisKeyword || '';
+    els.anAiToggle.checked = !!state.aiAnalysis;
     els.schedDate.value = state.schedule.date || todayStr();
     els.schedTime.value = state.schedule.time || '19:00';
     els.schedStatus.value = state.schedule.status || 'scheduled';
@@ -1789,6 +3160,7 @@
     }
 
     renderDiagnostics();
+    renderAnalysis();
     refreshBanned();
     renderEditors();
     renderPreviews();

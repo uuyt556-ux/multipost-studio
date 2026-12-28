@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light only">
   <meta name="theme-color" content="#4f46e5">
-  <title>멀티포스트 스튜디오 v1.0</title>
+  <title>멀티포스트 스튜디오 v1.1</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234f46e5'/%3E%3Cstop offset='1' stop-color='%237c3aed'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M24 18l22 14-22 14z' fill='%23fff'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -22,7 +22,7 @@
         <div class="brand-text">
           <div class="brand-line">
             <h1 data-i18n="appTitle">멀티포스트 스튜디오</h1>
-            <span class="ver">v1.0</span>
+            <span class="ver">v1.1</span>
           </div>
           <p data-i18n="appSub">숏폼 하나로 5개 플랫폼</p>
         </div>
@@ -114,10 +114,60 @@
         </div>
       </div>
 
-      <!-- 2. Source copy → 5 platforms -->
-      <div class="card" id="card-input">
+      <!-- 2. Video analysis → per-platform hooks & hashtags (v1.1) -->
+      <div class="card" id="card-analysis">
         <div class="card-head">
           <span class="step-no">2</span>
+          <div>
+            <h2 data-i18n="anTitle">영상 분석 → 플랫폼별 제목·해시태그 5개 추출</h2>
+            <p class="card-sub" data-i18n="anSub">프레임 색감·템포·길이·파일명을 분석해 5개 플랫폼 알고리즘 성향에 맞는 서로 다른 제목/훅과 해시태그 5개씩을 제안합니다.</p>
+          </div>
+        </div>
+
+        <div class="an-controls">
+          <div class="field an-kw-field">
+            <label for="anKeyword" data-i18n="anKwLabel">영상 핵심 한 줄 · 대사 키워드 (선택)</label>
+            <input id="anKeyword" type="text" maxlength="80" autocomplete="off" data-i18n-placeholder="anKwPh" placeholder="예: 소원 연등 10초면 띄운다 / 이번 주 행운 번호 5조합">
+          </div>
+          <button class="btn-primary btn-analyze" id="btnAnalyze" type="button"><span data-i18n="anBtn">✨ 영상 분석 → 제목·해시태그 5개 추출</span></button>
+        </div>
+
+        <label class="ai-row" for="anAiToggle">
+          <span class="switch sm"><input type="checkbox" id="anAiToggle"><span></span></span>
+          <span class="ai-row-text">
+            <strong data-i18n="anAiTitle">AI 정밀 분석 (선택)</strong>
+            <small data-i18n="anAiSub">프레임 이미지를 무료 AI 프록시로 보내 더 정밀하게 분석합니다. 실패·한도 초과·오프라인이면 스마트 로컬 분석으로 자동 전환돼요. (Gemini 키는 서버에만 있고 브라우저에 넣지 않습니다)</small>
+          </span>
+        </label>
+
+        <p class="an-honest" data-i18n="anHonest">※ 실제 영상 속 글자/대사를 직접 듣고 읽는 게 아니라, 프레임 색감·템포·길이·파일명(＋선택 입력 키워드)을 근거로 하는 스마트 분석입니다. 위 '핵심 한 줄'을 적으면 더 정교해져요.</p>
+
+        <div class="an-empty" id="anEmpty" data-i18n="anEmpty">영상을 올리거나 샘플 프리셋을 고른 뒤 위 버튼을 누르면 프레임 5장을 캡처해 플랫폼별 제목·해시태그 5개를 만들어 드려요.</div>
+
+        <div class="an-result" id="anResult" hidden>
+          <div class="an-frames-head">
+            <h3 data-i18n="anFramesTitle">캡처한 핵심 프레임 5장</h3>
+            <span class="an-engine" id="anEngine"></span>
+          </div>
+          <div class="an-frames" id="anFrames"></div>
+          <div class="an-chips" id="anChips"></div>
+          <p class="an-note" id="anNote" hidden></p>
+
+          <div class="an-apply-bar">
+            <button type="button" class="btn-primary btn-apply-all" id="btnApplyAll"><span data-i18n="anApplyAll">✨ 5개 플랫폼 맞춤형 일괄 적용</span></button>
+            <span class="an-applied-chip" id="anAppliedChip" hidden></span>
+            <button type="button" class="btn-ghost-mini" id="btnUnapply" hidden data-i18n="anUnapply">맞춤 적용 해제</button>
+          </div>
+
+          <div class="an-platforms" id="anPlatforms"></div>
+          <p class="an-foot" data-i18n="anFoot">해시태그 황금 배분: 대형 확산 1 · 핵심 2 · 틈새 1 · 브랜드 1 (정확히 5개) · 금지어 12종 자동 필터 · 태그를 누르면 다른 추천 태그로 교체, ✎로 직접 편집</p>
+        </div>
+      </div>
+
+      <!-- 3. Source copy → 5 platforms -->
+      <div class="card" id="card-input">
+        <div class="card-head">
+          <span class="step-no">3</span>
           <div>
             <h2 data-i18n="secInputTitle">원본 내용 → 5개 플랫폼 자동 변환</h2>
             <p class="card-sub" data-i18n="secInputSub">한 번만 입력하면 플랫폼 규격에 맞게 문구를 다듬어 드려요.</p>
@@ -156,10 +206,10 @@
         <button class="btn-primary btn-convert" id="btnConvert" type="button"><span data-i18n="btnConvert">✨ 5개 플랫폼 자동 변환</span></button>
       </div>
 
-      <!-- 3. Platform editors -->
+      <!-- 4. Platform editors -->
       <div class="card" id="card-editors">
         <div class="card-head">
-          <span class="step-no">3</span>
+          <span class="step-no">4</span>
           <div>
             <h2 data-i18n="secEditTitle">플랫폼별 문구 다듬기</h2>
             <p class="card-sub" data-i18n="secEditSub">실시간 글자수를 보며 직접 고칠 수 있어요. 수정 내용은 미리보기와 내보내기에 바로 반영됩니다.</p>
@@ -169,10 +219,10 @@
         <div class="editor-grid" id="editorGrid" hidden></div>
       </div>
 
-      <!-- 4. Previews & publish hub -->
+      <!-- 5. Previews & publish hub -->
       <div class="card" id="card-hub">
         <div class="card-head">
-          <span class="step-no">4</span>
+          <span class="step-no">5</span>
           <div>
             <h2 data-i18n="secHubTitle">5개 플랫폼 미리보기 &amp; 원클릭 발행</h2>
             <p class="card-sub" data-i18n="secHubSub">토글로 켜 둔 플랫폼만 예약·내보내기에 포함됩니다.</p>
