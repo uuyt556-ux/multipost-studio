@@ -1681,7 +1681,9 @@
     const w = v.videoWidth, h = v.videoHeight, dur = v.duration;
     if (!w || !h || !isFinite(dur) || dur <= 0) return [];
     const wasTime = v.currentTime || 0;
-    try { v.pause(); } catch (e) { /* noop */ }
+    /* 일시정지하면 Chrome이 미수신 구간의 네트워크 버퍼링을 멈춰, 원격 영상 seek가 끝나지 않고 이전 프레임만 그려진다.
+       → 재생을 유지한 채 seek하고, 끝나면 원래 위치로 돌려 놓는다. */
+    try { const pp = v.play(); if (pp && pp.catch) pp.catch(() => {}); } catch (e) { /* noop */ }
     const cw = Math.min(320, w), ch = Math.max(2, Math.round((cw * h) / w));
     const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
     const ctx = cv.getContext('2d', { willReadFrequently: true });
@@ -1713,7 +1715,7 @@
     };
     for (const f of fracs) {
       const tm = Math.min(Math.max(dur * f, 0.02), Math.max(0.02, dur - 0.05));
-      await seekVideo(v, tm, 3500);
+      await seekVideo(v, tm, 5000);
       if (v.readyState < 2) await waitVideoData(v, 2500);
       let fr = null;
       try { fr = grab(tm); } catch (e) { fr = null; }
