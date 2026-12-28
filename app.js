@@ -1645,24 +1645,31 @@
     return new Promise((resolve) => {
       let done = false;
       const finish = () => { if (done) return; done = true; v.removeEventListener('seeked', finish); clearTimeout(timer); resolve(); };
-      const timer = setTimeout(finish, timeoutMs || 1400);
+      const timer = setTimeout(finish, timeoutMs || 3500);
       v.addEventListener('seeked', finish, { once: true });
       try { v.currentTime = tm; } catch (e) { finish(); }
     });
   }
 
-  function ensureVideoReady(v) {
-    if (v.readyState >= 2 && v.videoWidth) return Promise.resolve(true);
+  /* readyState >= 2(HAVE_CURRENT_DATA) 가 될 때까지 기다린다 — 원격 영상 seek 직후 drawImage 예외 방지 */
+  function waitVideoData(v, timeoutMs) {
+    if (v.readyState >= 2) return Promise.resolve(true);
     return new Promise((resolve) => {
       let done = false;
-      const fin = (ok) => { if (done) return; done = true; v.removeEventListener('loadeddata', onOk); v.removeEventListener('error', onErr); clearTimeout(tm); resolve(ok); };
+      const fin = (ok) => { if (done) return; done = true; v.removeEventListener('loadeddata', onOk); v.removeEventListener('canplay', onOk); clearTimeout(tm); resolve(ok); };
       const onOk = () => fin(true);
-      const onErr = () => fin(false);
-      v.addEventListener('loadeddata', onOk, { once: true });
-      v.addEventListener('error', onErr, { once: true });
-      const tm = setTimeout(() => fin(v.readyState >= 2 && !!v.videoWidth), 4500);
-      try { v.load(); } catch (e) { /* noop */ }
+      v.addEventListener('loadeddata', onOk);
+      v.addEventListener('canplay', onOk);
+      const tm = setTimeout(() => fin(v.readyState >= 2), timeoutMs || 2000);
     });
+  }
+
+  /* 주의: 여기서 v.load()를 부르면 진행 중이던 재생·버퍼링이 끊겨(preload=metadata 정지) 영원히 readyState 2에 못 미치는 브라우저가 있다.
+     재생을 살짝 눌러 버퍼링을 당기고, loadeddata/canplay를 기다린다. */
+  function ensureVideoReady(v) {
+    if (v.readyState >= 2 && v.videoWidth) return Promise.resolve(true);
+    try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* noop */ }
+    return waitVideoData(v, 6000).then((ok) => ok && !!v.videoWidth);
   }
 
   /* 브라우저 안에서만: 핵심 프레임 5장을 캔버스로 캡처 + 색감·밝기·움직임 통계 */
@@ -1684,29 +1691,38 @@
     const fracs = [0.08, 0.28, 0.5, 0.72, 0.92];
     const frames = [];
     let prev = null;
+    const grab = (tm) => {
+      if (v.readyState < 2) return null;
+      ctx.drawImage(v, 0, 0, cw, ch);
+      const dataUrl = cv.toDataURL('image/jpeg', 0.68);
+      sctx.drawImage(cv, 0, 0, sw, sh);
+      const d = sctx.getImageData(0, 0, sw, sh).data;
+      const n = sw * sh;
+      const arr = new Float32Array(n);
+      let lum = 0, sat = 0, warm = 0, diff = 0;
+      for (let i = 0; i < n; i++) {
+        const r = d[i * 4] / 255, g = d[i * 4 + 1] / 255, b = d[i * 4 + 2] / 255;
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+        const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        arr[i] = l; lum += l; sat += mx > 0 ? (mx - mn) / mx : 0; warm += (r - b);
+        if (prev) diff += Math.abs(l - prev[i]);
+      }
+      lum /= n; sat /= n; warm /= n; if (prev) diff /= n;
+      prev = arr;
+      return { t: Math.round(tm * 100) / 100, dataUrl, lum: r3(lum), sat: r3(sat), warm: r3(warm), diff: r3(diff) };
+    };
     for (const f of fracs) {
       const tm = Math.min(Math.max(dur * f, 0.02), Math.max(0.02, dur - 0.05));
-      await seekVideo(v, tm, 1500);
-      let dataUrl = '';
-      try {
-        ctx.drawImage(v, 0, 0, cw, ch);
-        dataUrl = cv.toDataURL('image/jpeg', 0.68);
-        sctx.drawImage(cv, 0, 0, sw, sh);
-        const d = sctx.getImageData(0, 0, sw, sh).data;
-        const n = sw * sh;
-        const arr = new Float32Array(n);
-        let lum = 0, sat = 0, warm = 0, diff = 0;
-        for (let i = 0; i < n; i++) {
-          const r = d[i * 4] / 255, g = d[i * 4 + 1] / 255, b = d[i * 4 + 2] / 255;
-          const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-          const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-          arr[i] = l; lum += l; sat += mx > 0 ? (mx - mn) / mx : 0; warm += (r - b);
-          if (prev) diff += Math.abs(l - prev[i]);
-        }
-        lum /= n; sat /= n; warm /= n; if (prev) diff /= n;
-        prev = arr;
-        frames.push({ t: Math.round(tm * 100) / 100, dataUrl, lum: r3(lum), sat: r3(sat), warm: r3(warm), diff: r3(diff) });
-      } catch (e) { /* tainted canvas 등 — 프레임 건너뜀 */ }
+      await seekVideo(v, tm, 3500);
+      if (v.readyState < 2) await waitVideoData(v, 2500);
+      let fr = null;
+      try { fr = grab(tm); } catch (e) { fr = null; }
+      if (!fr) {
+        /* 한 번 더 기다렸다가 재시도 (느린 네트워크·seek 지연 대비) */
+        await waitVideoData(v, 2000);
+        try { fr = grab(tm); } catch (e2) { fr = null; }
+      }
+      if (fr) frames.push(fr);
     }
     try {
       v.currentTime = wasTime;

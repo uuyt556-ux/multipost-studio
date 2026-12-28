@@ -99,7 +99,7 @@ deliverables/multipost-studio/
 │   ├── bokchae-lotto-sample.mp4#   복채로또 홍보 숏폼에서 12초 발췌
 │   └── harudam-sample.mp4      #   하루담 숏폼에서 10초 발췌
 ├── screenshots/                # 검증 스크린샷 (01~15 v1.0 + v11-* v1.1 11장)
-├── e2e-report.json             # Playwright E2E 결과 (41/41)
+├── e2e-report.json             # Playwright E2E 결과 (42/42)
 ├── tools/
 │   ├── e2e_test.py             # Playwright E2E (모바일 390×844 · 데스크톱 1280×800)
 │   └── fixtures/landscape-16x9.mp4  # 규격 경고·일반 영상 분석 검증용 16:9 테스트 클립
@@ -232,12 +232,12 @@ python3 -m unittest discover -s tests -v     # 37 tests OK
 
 ## 8. 품질 검증 결과
 
-### Playwright E2E — **41 / 41 통과** (`e2e-report.json`) — v1.0 회귀 25 + v1.1 16
+### Playwright E2E — **42 / 42 통과** (`e2e-report.json`) — v1.0 회귀 25 + v1.1 17
 - 환경: 모바일 `390×844`(DPR 2, is_mobile, 터치) · 데스크톱 `1280×800`, `ko-KR`, `Asia/Seoul`
 - 전 구간 **콘솔 에러 0 · JS 예외 0 · HTTP 4xx/5xx 0 · 외부 요청 0**(로컬 서버 외 모든 요청 라우팅 차단·계수)
 - **v1.0 모바일 19개**: 초기 로드/폰트/color-scheme, 가로 오버플로 없음, 용궁사·복채로또 프리셋 분석과 5개 플랫폼 진단, 금지어 5개 감지→자동 순화, 5개 플랫폼 자동 변환 제약(제목 100·#Shorts·해시태그 8/15/6/2/1·X 가중 280·원문 140·Threads 500·카운터 일치), IG 초과 경고→초기화, X 카운터 실시간 갱신, 클립보드 복사+업로드 URL 5종, post-pack JSON/TXT 다운로드 내용 검증, 토글 OFF 제외, 예약 5건 등록·중복 방지, 새로고침 후 상태 유지, 캘린더 목록/주간 보기·상태 변경·삭제·재로드 유지, API 카드 5종·링크·키 상태 토글·`.env` 복사/다운로드, KO↔EN 전환, 16:9 영상 업로드 시 경고 배지(초과 3·주의 2), 최종 네트워크 클린
 - **v1.0 데스크톱 6개**: 탭/레이아웃, 프리셋 분석·에디터 다열 그리드, 미리보기 3열, 예약·주간 캘린더 기본 보기, API 탭 2열 그리드, 네트워크 클린
-- **v1.1 모바일 14개** (새 컨텍스트 · `v11-mobile/*`):
+- **v1.1 모바일 15개** (새 컨텍스트 · `v11-mobile/*`):
   - `v01` 초기 UI(v1.1 배지, 분석 카드, AI 스위치 기본 꺼짐, 오버플로 없음)
   - `v02` 용궁사 프리셋 분석 → 프레임 5장 JPEG dataURL 썸네일 렌더 · 요약 칩 · 카드 5장 · 카드마다 점수·이유 배지·전략 칩 · 역할 배분(대형1·핵심2·틈새1·브랜드1) · **제목 5개 모두 다름** · **해시태그 정확히 5개×5플랫폼, 서로 다른 태그 ≥21/25, 두 플랫폼 쌍 중복 ≤1** · **금지어 0**
   - `v03` 복채로또 프리셋 — 금지어 0 · '재미로/참고' 톤 유지 · 무드(어둡고 차분한)/템포(보통)
@@ -251,6 +251,7 @@ python3 -m unittest discover -s tests -v     # 37 tests OK
   - `v11` AI 어댑터 모의 검증(page.route) — 요청 헤더(`X-App: multipost`·`X-App-Token`·`X-Client-Id`)와 프레임 `inlineData` 5장 확인, 금지어 섞인 AI 응답 자동 순화, `DAILY_LIMIT`·파싱 불가 응답→로컬 자동 폴백, API 키 없음 확인
   - `v12` KO↔EN 전환 시 분석 패널 라벨·전략·버튼 번역
   - `v13` 새로고침 후 분석 결과·프레임·적용 상태·편집 문구 유지
+  - `v15` 느린 네트워크에서 프리셋 직후 곧바로 분석을 눌러도 프레임 5장 캡처(실사이트 버그 회귀 방지)
   - `v14` 콘솔·JS 예외·외부 요청·HTTP 오류 0, 가로 오버플로 없음
 - **v1.1 데스크톱 2개** (`v11-desktop/*`): 분석 카드 3열 그리드·입력/버튼 한 줄 배치, 적용 후 문구·네트워크 클린
 
@@ -320,7 +321,7 @@ python3 -m unittest discover -s tests -v     # 37 tests OK
 
 ```bash
 cd deliverables/multipost-studio
-python3 tools/e2e_test.py                              # 41 tests (v1.0 25 + v1.1 16) + screenshots + e2e-report.json
+python3 tools/e2e_test.py                              # 42 tests (v1.0 25 + v1.1 17) + screenshots + e2e-report.json
 cd api-server && python3 -m unittest discover -s tests -v   # 37 tests
 ```
 
