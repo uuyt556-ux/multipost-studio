@@ -1672,65 +1672,105 @@
     return waitVideoData(v, 6000).then((ok) => ok && !!v.videoWidth);
   }
 
+  /* 샘플 영상은 한 번 fetch 해서 Blob URL로 메모리에서 디코딩한다.
+     → 미리보기 <video>의 재생·버퍼링 상태나 원격 seek 지연과 무관하게 프레임 5장을 안정적으로 캡처. */
+  const captureBlobCache = {};
+  async function sampleBlobUrl(src) {
+    if (captureBlobCache[src]) return captureBlobCache[src];
+    try {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = setTimeout(() => { try { if (ctrl) ctrl.abort(); } catch (e) { /* noop */ } }, 6000);
+      let res;
+      try { res = await fetch(src, { signal: ctrl ? ctrl.signal : undefined }); } finally { clearTimeout(timer); }
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      if (!blob || !blob.size) return null;
+      const url = URL.createObjectURL(blob);
+      captureBlobCache[src] = url;
+      return url;
+    } catch (e) { return null; }
+  }
+
   /* 브라우저 안에서만: 핵심 프레임 5장을 캔버스로 캡처 + 색감·밝기·움직임 통계 */
   async function captureFrames(videoEl) {
-    const v = videoEl;
-    if (!v || state.video.source === 'none' || !currentVideoSrc) return [];
-    const ready = await ensureVideoReady(v);
-    if (!ready) return [];
-    const w = v.videoWidth, h = v.videoHeight, dur = v.duration;
-    if (!w || !h || !isFinite(dur) || dur <= 0) return [];
-    const wasTime = v.currentTime || 0;
-    /* 일시정지하면 Chrome이 미수신 구간의 네트워크 버퍼링을 멈춰, 원격 영상 seek가 끝나지 않고 이전 프레임만 그려진다.
-       → 재생을 유지한 채 seek하고, 끝나면 원래 위치로 돌려 놓는다. */
-    try { const pp = v.play(); if (pp && pp.catch) pp.catch(() => {}); } catch (e) { /* noop */ }
-    const cw = Math.min(320, w), ch = Math.max(2, Math.round((cw * h) / w));
-    const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
-    const ctx = cv.getContext('2d', { willReadFrequently: true });
-    const sw = 32, sh = Math.max(8, Math.round((sw * h) / w));
-    const sc = document.createElement('canvas'); sc.width = sw; sc.height = sh;
-    const sctx = sc.getContext('2d', { willReadFrequently: true });
-    const fracs = [0.08, 0.28, 0.5, 0.72, 0.92];
-    const frames = [];
-    let prev = null;
-    const grab = (tm) => {
-      if (v.readyState < 2) return null;
-      ctx.drawImage(v, 0, 0, cw, ch);
-      const dataUrl = cv.toDataURL('image/jpeg', 0.68);
-      sctx.drawImage(cv, 0, 0, sw, sh);
-      const d = sctx.getImageData(0, 0, sw, sh).data;
-      const n = sw * sh;
-      const arr = new Float32Array(n);
-      let lum = 0, sat = 0, warm = 0, diff = 0;
-      for (let i = 0; i < n; i++) {
-        const r = d[i * 4] / 255, g = d[i * 4 + 1] / 255, b = d[i * 4 + 2] / 255;
-        const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-        const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        arr[i] = l; lum += l; sat += mx > 0 ? (mx - mn) / mx : 0; warm += (r - b);
-        if (prev) diff += Math.abs(l - prev[i]);
+    if (!videoEl || state.video.source === 'none' || !currentVideoSrc) return [];
+    let v = videoEl;
+    let helper = null;
+    if (state.video.source === 'sample') {
+      const burl = await sampleBlobUrl(currentVideoSrc);
+      if (burl) {
+        helper = document.createElement('video');
+        helper.muted = true;
+        helper.playsInline = true;
+        helper.preload = 'auto';
+        helper.setAttribute('playsinline', '');
+        helper.src = burl;
+        v = helper;
       }
-      lum /= n; sat /= n; warm /= n; if (prev) diff /= n;
-      prev = arr;
-      return { t: Math.round(tm * 100) / 100, dataUrl, lum: r3(lum), sat: r3(sat), warm: r3(warm), diff: r3(diff) };
-    };
-    for (const f of fracs) {
-      const tm = Math.min(Math.max(dur * f, 0.02), Math.max(0.02, dur - 0.05));
-      await seekVideo(v, tm, 5000);
-      if (v.readyState < 2) await waitVideoData(v, 2500);
-      let fr = null;
-      try { fr = grab(tm); } catch (e) { fr = null; }
-      if (!fr) {
-        /* 한 번 더 기다렸다가 재시도 (느린 네트워크·seek 지연 대비) */
-        await waitVideoData(v, 2000);
-        try { fr = grab(tm); } catch (e2) { fr = null; }
-      }
-      if (fr) frames.push(fr);
     }
     try {
-      v.currentTime = wasTime;
-      const p = v.play(); if (p && p.catch) p.catch(() => {});
-    } catch (e) { /* noop */ }
-    return frames;
+      const ready = await ensureVideoReady(v);
+      if (!ready) return [];
+      const w = v.videoWidth, h = v.videoHeight, dur = v.duration;
+      if (!w || !h || !isFinite(dur) || dur <= 0) return [];
+      const wasTime = v.currentTime || 0;
+      /* 일시정지하면 Chrome이 미수신 구간의 네트워크 버퍼링을 멈춰, 원격 영상 seek가 끝나지 않고 이전 프레임만 그려진다.
+         → 재생을 유지한 채 seek하고, 끝나면 원래 위치로 돌려 놓는다. */
+      try { const pp = v.play(); if (pp && pp.catch) pp.catch(() => {}); } catch (e) { /* noop */ }
+      const cw = Math.min(320, w), ch = Math.max(2, Math.round((cw * h) / w));
+      const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      const sw = 32, sh = Math.max(8, Math.round((sw * h) / w));
+      const sc = document.createElement('canvas'); sc.width = sw; sc.height = sh;
+      const sctx = sc.getContext('2d', { willReadFrequently: true });
+      const fracs = [0.08, 0.28, 0.5, 0.72, 0.92];
+      const frames = [];
+      let prev = null;
+      const grab = (tm) => {
+        if (v.readyState < 2) return null;
+        ctx.drawImage(v, 0, 0, cw, ch);
+        const dataUrl = cv.toDataURL('image/jpeg', 0.68);
+        sctx.drawImage(cv, 0, 0, sw, sh);
+        const d = sctx.getImageData(0, 0, sw, sh).data;
+        const n = sw * sh;
+        const arr = new Float32Array(n);
+        let lum = 0, sat = 0, warm = 0, diff = 0;
+        for (let i = 0; i < n; i++) {
+          const r = d[i * 4] / 255, g = d[i * 4 + 1] / 255, b = d[i * 4 + 2] / 255;
+          const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+          const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          arr[i] = l; lum += l; sat += mx > 0 ? (mx - mn) / mx : 0; warm += (r - b);
+          if (prev) diff += Math.abs(l - prev[i]);
+        }
+        lum /= n; sat /= n; warm /= n; if (prev) diff /= n;
+        prev = arr;
+        return { t: Math.round(tm * 100) / 100, dataUrl, lum: r3(lum), sat: r3(sat), warm: r3(warm), diff: r3(diff) };
+      };
+      for (const f of fracs) {
+        const tm = Math.min(Math.max(dur * f, 0.02), Math.max(0.02, dur - 0.05));
+        await seekVideo(v, tm, 5000);
+        if (v.readyState < 2) await waitVideoData(v, 2500);
+        let fr = null;
+        try { fr = grab(tm); } catch (e) { fr = null; }
+        if (!fr) {
+          /* 한 번 더 기다렸다가 재시도 (느린 네트워크·seek 지연 대비) */
+          await waitVideoData(v, 2000);
+          try { fr = grab(tm); } catch (e2) { fr = null; }
+        }
+        if (fr) frames.push(fr);
+      }
+      if (v === videoEl) {
+        try {
+          v.currentTime = wasTime;
+          const p = v.play(); if (p && p.catch) p.catch(() => {});
+        } catch (e) { /* noop */ }
+      }
+      return frames;
+    } finally {
+      if (helper) {
+        try { helper.pause(); helper.removeAttribute('src'); helper.load(); } catch (e) { /* noop */ }
+      }
+    }
   }
 
   function normalizeHook(p, text) {
