@@ -1,6 +1,7 @@
 /*!
- * 멀티포스트 스튜디오 v1.1 — app.js
+ * 멀티포스트 스튜디오 v1.2 — app.js
  * YouTube Shorts · Instagram Reels · TikTok · X · Threads
+ * v1.2: 전용 로고 + 프리미엄 프로 인트로(스플래시 · 5초 카운트다운 자동 전환 · '지금 바로 시작' 즉시 전환 · #skip)
  * v1.1: 영상 프레임 분석 → 플랫폼별 제목/훅 + 해시태그 5개 자동 추출 (스마트 로컬 엔진 + 선택형 AI 정밀 분석)
  * 100% 로컬 실행: 외부 CDN/API 호출 없음 · localStorage['multipost_studio_v1'] 저장
  *   (선택형 AI 정밀 분석을 켰을 때만 운영 중인 무료 AI 프록시로 프레임 이미지를 보냅니다 — Gemini 키는 서버 시크릿에만 있음)
@@ -532,6 +533,10 @@
     ko: {
       appTitle: '멀티포스트 스튜디오',
       appSub: '숏폼 하나로 5개 플랫폼',
+      introSub: '숏폼 1개로 5개 플랫폼, 알고리즘 맞춤 자동 완성',
+      introCountSuffix: '초 후 스튜디오로 이동…',
+      introStart: '지금 바로 시작 →',
+      introReplay: '인트로 다시 보기',
       modePill: '로컬 모드 · 외부 전송 없음',
       tabStudio: '스튜디오', tabCalendar: '발행 캘린더', tabApi: 'API 연동',
       secUploadTitle: '영상 업로드 & 규격 진단',
@@ -731,6 +736,10 @@
     en: {
       appTitle: 'Multipost Studio',
       appSub: 'One short video · five platforms',
+      introSub: 'One short clip → 5 platforms, auto-tailored to each algorithm',
+      introCountSuffix: 's until the studio opens…',
+      introStart: 'Start now →',
+      introReplay: 'Replay intro',
       modePill: 'Local mode · nothing sent out',
       tabStudio: 'Studio', tabCalendar: 'Calendar', tabApi: 'API Setup',
       secUploadTitle: 'Upload & platform checks',
@@ -1953,7 +1962,7 @@
           'Content-Type': 'application/json',
           'X-Client-Id': cid,
           'X-App': AI_PROXY.app,
-          'X-App-Version': '1.1.0',
+          'X-App-Version': '1.2.0',
           'X-App-Token': AI_PROXY.appToken
         },
         body: JSON.stringify(body)
@@ -2636,7 +2645,7 @@
     const brand = getBrandInfo();
     const v = state.video;
     const pack = {
-      app: '멀티포스트 스튜디오 v1.1',
+      app: '멀티포스트 스튜디오 v1.2',
       exportedAt: new Date().toISOString(),
       language: state.lang,
       mode: 'manual-copy + simulation queue (no upload performed)',
@@ -2696,7 +2705,7 @@
   function buildTxt(pack) {
     const ko = state.lang === 'ko';
     const L = [];
-    L.push('▶ 멀티포스트 스튜디오 v1.1 — ' + (ko ? '발행 패키지' : 'Post pack'));
+    L.push('▶ 멀티포스트 스튜디오 v1.2 — ' + (ko ? '발행 패키지' : 'Post pack'));
     L.push((ko ? '내보낸 시각' : 'Exported') + ': ' + new Date().toLocaleString(ko ? 'ko-KR' : 'en-US'));
     L.push((ko ? '원본 제목' : 'Source title') + ': ' + pack.source.title);
     L.push((ko ? '브랜드' : 'Brand') + ': ' + pack.source.brandName + ' (' + pack.source.brand + ')');
@@ -2861,7 +2870,7 @@
   function buildEnvTemplate() {
     const ko = state.lang === 'ko';
     const lines = [];
-    lines.push(ko ? '# 멀티포스트 스튜디오 v1.1 — API 키 템플릿' : '# Multipost Studio v1.1 — API key template');
+    lines.push(ko ? '# 멀티포스트 스튜디오 v1.2 — API 키 템플릿' : '# Multipost Studio v1.2 — API key template');
     lines.push(ko ? '# 이 파일을 api-server/.env 로 복사한 뒤 값을 채우세요. 비워 두면 dry-run(시뮬레이션)으로 동작합니다.' : '# Copy this file to api-server/.env and fill the values. Leave blank for dry-run mode.');
     lines.push('');
     for (const p of PLATFORM_IDS) {
@@ -2903,6 +2912,116 @@
   }
 
   /* ════════════════════════════════════════════════════════════════
+   * 12.9 v1.2 — 프로 인트로(스플래시) · 5초 카운트다운 → 자동 전환
+   *   · 처음 열 때는 매번 표시(세션 캐시로 숨기지 않음) · URL #skip이면 건너뜀
+   *   · 정확히 5000ms 후 페이드아웃 → 스튜디오 · '지금 바로 시작' 클릭 시 즉시 전환
+   *   · 헤더 로고를 누르면 인트로를 다시 볼 수 있음
+   * ════════════════════════════════════════════════════════════════ */
+  const INTRO_MS = 5000;
+  const INTRO_FADE_MS = 460;
+  const INTRO_RING_LEN = 150.8;
+  const introFx = { el: null, ring: null, ringNum: null, count: null, bar: null, startBtn: null, raf: 0, hideTimer: 0, startedAt: 0, active: false };
+
+  function introEls() {
+    if (!introFx.el) {
+      introFx.el = document.getElementById('intro');
+      introFx.ring = document.getElementById('introRing');
+      introFx.ringNum = document.getElementById('introRingNum');
+      introFx.count = document.getElementById('introCount');
+      introFx.bar = document.getElementById('introBar');
+      introFx.startBtn = document.getElementById('introStart');
+    }
+    return introFx.el;
+  }
+
+  function paintIntro(elapsed) {
+    const p = Math.max(0, Math.min(1, elapsed / INTRO_MS));
+    const sec = Math.max(1, Math.ceil((INTRO_MS - elapsed) / 1000));
+    if (introFx.ring) introFx.ring.style.strokeDashoffset = String((INTRO_RING_LEN * (1 - p)).toFixed(2));
+    if (introFx.ringNum) introFx.ringNum.textContent = String(sec);
+    if (introFx.count) introFx.count.textContent = String(sec);
+    if (introFx.bar) introFx.bar.style.width = (p * 100).toFixed(1) + '%';
+  }
+
+  function stopIntroTimers() {
+    cancelAnimationFrame(introFx.raf);
+    clearTimeout(introFx.hideTimer);
+    introFx.raf = 0;
+    introFx.hideTimer = 0;
+  }
+
+  function tickIntro() {
+    if (!introFx.active) return;
+    const elapsed = performance.now() - introFx.startedAt;
+    paintIntro(elapsed);
+    if (elapsed >= INTRO_MS) { closeIntro(false); return; }
+    introFx.raf = requestAnimationFrame(tickIntro);
+  }
+
+  function openIntro() {
+    const el = introEls();
+    if (!el) return;
+    stopIntroTimers();
+    document.documentElement.classList.remove('intro-skip');
+    document.documentElement.classList.add('intro-lock');
+    el.hidden = false;
+    el.removeAttribute('aria-hidden');
+    el.classList.remove('is-leaving', 'is-playing');
+    void el.offsetWidth; /* 등장 애니메이션 재시작 */
+    el.classList.add('is-playing');
+    introFx.active = true;
+    introFx.startedAt = performance.now();
+    paintIntro(0);
+    introFx.raf = requestAnimationFrame(tickIntro);
+  }
+
+  function closeIntro(immediate) {
+    const el = introEls();
+    if (!el || el.hidden) return;
+    const wasActive = introFx.active;
+    introFx.active = false;
+    stopIntroTimers();
+    document.documentElement.classList.remove('intro-lock');
+    el.setAttribute('aria-hidden', 'true');
+    el.classList.remove('is-leaving');
+    if (immediate === true || !wasActive) {
+      el.hidden = true;
+      el.classList.remove('is-playing');
+      return;
+    }
+    const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    void el.offsetWidth;
+    el.classList.add('is-leaving');
+    introFx.hideTimer = setTimeout(() => {
+      el.hidden = true;
+      el.classList.remove('is-leaving', 'is-playing');
+    }, reduced ? 1 : INTRO_FADE_MS);
+  }
+
+  function bindIntro() {
+    const el = introEls();
+    if (!el || el.dataset.bound === '1') return;
+    el.dataset.bound = '1';
+    if (introFx.startBtn) introFx.startBtn.addEventListener('click', () => closeIntro(false));
+    const brand = document.getElementById('brandHome');
+    if (brand) {
+      brand.addEventListener('click', () => openIntro());
+      brand.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openIntro(); }
+      });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && introFx.active) closeIntro(false);
+    });
+    window.addEventListener('hashchange', () => {
+      if (location.hash === '#skip' && introFx.active) {
+        document.documentElement.classList.add('intro-skip');
+        closeIntro(true);
+      }
+    });
+  }
+
+  /* ════════════════════════════════════════════════════════════════
    * 13. 탭 · 언어 · 토스트
    * ════════════════════════════════════════════════════════════════ */
   function switchTab(tab) {
@@ -2918,10 +3037,15 @@
 
   function updateStaticTexts() {
     document.documentElement.lang = state.lang === 'ko' ? 'ko' : 'en';
-    document.title = state.lang === 'ko' ? '멀티포스트 스튜디오 v1.1' : 'Multipost Studio v1.1';
+    document.title = state.lang === 'ko' ? '멀티포스트 스튜디오 v1.2' : 'Multipost Studio v1.2';
     document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.getAttribute('data-i18n')); });
     document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => { el.setAttribute('placeholder', t(el.getAttribute('data-i18n-placeholder'))); });
     document.querySelectorAll('.lang-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.lang === state.lang));
+    const brandHome = document.getElementById('brandHome');
+    if (brandHome) {
+      brandHome.setAttribute('aria-label', t('introReplay'));
+      brandHome.setAttribute('title', t('introReplay'));
+    }
   }
 
   function setLang(lang) {
@@ -3228,6 +3352,15 @@
     renderEnv();
     renderQuickCode();
     switchTab(state.tab || 'studio');
+
+    /* v1.2 — 프로 인트로: 처음 열 때는 무조건 5초 표시 후 자동 전환. #skip이면 바로 스튜디오. */
+    bindIntro();
+    if (location.hash === '#skip') {
+      document.documentElement.classList.add('intro-skip');
+      closeIntro(true);
+    } else {
+      openIntro();
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

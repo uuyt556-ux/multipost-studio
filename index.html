@@ -5,24 +5,103 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light only">
   <meta name="theme-color" content="#4f46e5">
-  <title>멀티포스트 스튜디오 v1.1</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234f46e5'/%3E%3Cstop offset='1' stop-color='%237c3aed'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M24 18l22 14-22 14z' fill='%23fff'/%3E%3C/svg%3E">
+  <title>멀티포스트 스튜디오 v1.2</title>
+  <link rel="icon" type="image/png" href="./assets/logo-multipost-studio.png">
+  <link rel="apple-touch-icon" href="./assets/logo-multipost-studio.png">
   <link rel="stylesheet" href="./styles.css">
+  <script>try{if(location.hash==='#skip')document.documentElement.classList.add('intro-skip');}catch(e){}</script>
 </head>
 <body>
   <a class="skip-link" href="#main">본문으로 건너뛰기</a>
 
+  <!-- ───────────────────────── v1.2 Pro Intro (Splash · 5s → auto) ───────────────────────── -->
+  <div class="intro is-playing" id="intro" role="dialog" aria-modal="true" aria-labelledby="introTitle">
+    <div class="intro-aurora" aria-hidden="true">
+      <span class="intro-orb o1"></span>
+      <span class="intro-orb o2"></span>
+      <span class="intro-orb o3"></span>
+      <span class="intro-orb o4"></span>
+      <span class="intro-grid"></span>
+      <span class="intro-vignette"></span>
+    </div>
+
+    <div class="intro-top">
+      <span class="intro-wm">
+        <img src="./assets/logo-multipost-studio.png" alt="" width="20" height="20">
+        <span>원철프로그램연구소</span>
+      </span>
+      <span class="intro-edition">CREATIVE SUITE</span>
+    </div>
+
+    <div class="intro-core">
+      <div class="intro-panel">
+        <div class="intro-logo-wrap">
+          <span class="intro-logo-glow" aria-hidden="true"></span>
+          <span class="intro-logo-ring" aria-hidden="true"></span>
+          <img class="intro-logo" id="introLogo" src="./assets/logo-multipost-studio.png" alt="MultiPost Studio 로고" width="512" height="512" decoding="async">
+        </div>
+
+        <div class="intro-titles">
+          <h2 class="intro-title" id="introTitle">MultiPost Studio</h2>
+          <p class="intro-title-ko">
+            <span>멀티포스트 스튜디오</span>
+            <span class="intro-pro">PRO · v1.2</span>
+          </p>
+          <p class="intro-sub" data-i18n="introSub">숏폼 1개로 5개 플랫폼, 알고리즘 맞춤 자동 완성</p>
+        </div>
+
+        <ul class="intro-platforms" aria-label="YouTube · Instagram · TikTok · X · Threads">
+          <li class="intro-pill"><span class="ip-ic yt" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="4.5" fill="#ff0033"/><path d="M10 8.6l6 3.4-6 3.4z" fill="#fff"/></svg></span><span>YouTube</span></li>
+          <li class="intro-pill"><span class="ip-ic ig" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.1"><rect x="4" y="4" width="16" height="16" rx="5"/><circle cx="12" cy="12" r="3.5"/><circle cx="17" cy="7" r="1.15" fill="#fff" stroke="none"/></svg></span><span>Instagram</span></li>
+          <li class="intro-pill"><span class="ip-ic tt" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M15.6 3.5c.4 2 1.8 3.4 3.9 3.7v2.7c-1.5 0-2.8-.5-3.9-1.3v5.7a5.4 5.4 0 1 1-5.4-5.4c.35 0 .7.03 1.05.1v2.75a2.65 2.65 0 1 0 1.85 2.55V3.5h2.5z"/></svg></span><span>TikTok</span></li>
+          <li class="intro-pill icon-only" aria-label="X"><span class="ip-ic x" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path d="M4.6 3.5h4l4 5.5 4.7-5.5h2.4l-6 7 6.4 9.5h-4l-4.4-6.1-5.2 6.1H4.2l6.5-7.6-6.1-8.9z"/></svg></span><span class="intro-sr">X</span></li>
+          <li class="intro-pill"><span class="ip-ic th" aria-hidden="true"><span class="ip-glyph">@</span></span><span>Threads</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="intro-bottom">
+      <div class="intro-count-row">
+        <div class="intro-ring" aria-hidden="true">
+          <svg viewBox="0 0 56 56">
+            <defs>
+              <linearGradient id="introRingGrad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#a78bfa"/>
+                <stop offset="0.6" stop-color="#818cf8"/>
+                <stop offset="1" stop-color="#fbbf24"/>
+              </linearGradient>
+            </defs>
+            <circle class="intro-ring-track" cx="28" cy="28" r="24"/>
+            <circle class="intro-ring-prog" id="introRing" cx="28" cy="28" r="24" transform="rotate(-90 28 28)"/>
+          </svg>
+          <span class="intro-ring-num" id="introRingNum">5</span>
+        </div>
+        <div class="intro-count-text">
+          <p class="intro-count-line"><b id="introCount">5</b><span data-i18n="introCountSuffix">초 후 스튜디오로 이동…</span></p>
+          <div class="intro-bar" aria-hidden="true"><span id="introBar"></span></div>
+        </div>
+      </div>
+      <button type="button" class="intro-start" id="introStart">
+        <span data-i18n="introStart">지금 바로 시작 →</span>
+      </button>
+    </div>
+
+    <div class="intro-foot">
+      <span>© 원철프로그램연구소 · woncheollab.com</span>
+    </div>
+  </div>
+
   <!-- ───────────────────────── Header ───────────────────────── -->
   <header class="app-header">
     <div class="header-inner">
-      <div class="brand">
+      <div class="brand" id="brandHome" role="button" tabindex="0" aria-label="인트로 다시 보기" title="인트로 다시 보기">
         <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M8 5.5v13l11-6.5-11-6.5z" fill="#fff"/><rect x="3" y="4" width="2.4" height="16" rx="1.2" fill="#fff" opacity=".55"/></svg>
+          <img src="./assets/logo-multipost-studio.png" alt="" width="38" height="38">
         </div>
         <div class="brand-text">
           <div class="brand-line">
             <h1 data-i18n="appTitle">멀티포스트 스튜디오</h1>
-            <span class="ver">v1.1</span>
+            <span class="ver">v1.2</span>
           </div>
           <p data-i18n="appSub">숏폼 하나로 5개 플랫폼</p>
         </div>
