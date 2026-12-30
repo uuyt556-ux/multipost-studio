@@ -1,6 +1,8 @@
 /*!
- * 멀티포스트 스튜디오 v1.2 — app.js
+ * 멀티포스트 스튜디오 v1.3 — app.js
  * YouTube Shorts · Instagram Reels · TikTok · X · Threads
+ * v1.3: YouTube Data API v3 실제 자동 업로드 — 브라우저 OAuth(Google Identity Services) + Resumable Upload
+ *       (공개 클라이언트 ID만 사용 · Client Secret 저장 안 함 · gis 스크립트는 사용자가 연결/저장할 때만 지연 로드)
  * v1.2: 전용 로고 + 프리미엄 프로 인트로(스플래시 · 5초 카운트다운 자동 전환 · '지금 바로 시작' 즉시 전환 · #skip)
  * v1.1: 영상 프레임 분석 → 플랫폼별 제목/훅 + 해시태그 5개 자동 추출 (스마트 로컬 엔진 + 선택형 AI 정밀 분석)
  * 100% 로컬 실행: 외부 CDN/API 호출 없음 · localStorage['multipost_studio_v1'] 저장
@@ -46,6 +48,24 @@
 
   const LIMITS = { youtube: 100, instagram: 2200, tiktok: 2200, x: 280, threads: 500 };
   const STATUS_KEY = { scheduled: 'stScheduled', draft: 'stDraft', api_pending: 'stApiPending' };
+
+  /* v1.3 — YouTube Data API v3 실제 자동 업로드 (브라우저 OAuth · Resumable Upload)
+     · 공개 OAuth 웹 클라이언트 ID만 사용한다 (Client Secret은 입력받지도 저장하지도 않음)
+     · gis 스크립트(accounts.google.com/gsi/client)는 사용자가 '저장' 또는 'Google 계정 연결'을 누를 때만 지연 로드
+     · 액세스 토큰(약 1시간)은 이 탭의 sessionStorage에만 보관, 채널 공개 정보(id·이름·프로필)만 localStorage에 저장 */
+  const YT_OAUTH = {
+    gisSrc: 'https://accounts.google.com/gsi/client',
+    scopes: 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly',
+    uploadSessionUrl: 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
+    uploadMultipartUrl: 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status',
+    channelsUrl: 'https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true',
+    tokenKey: 'multipost_studio_yt_token',
+    categoryId: '22',
+    maxTitle: 100,
+    maxDesc: 5000,
+    maxTagsChars: 450
+  };
+  const YT_PRIVACY = ['private', 'unlisted', 'public'];
 
   /* 샘플 프리셋 — 실제 홍보 숏폼에서 잘라낸 720×1280 미리보기 클립(무음) */
   const PRESETS = {
@@ -654,7 +674,7 @@
       untitled: '제목 없는 영상',
       weekdays: ['월', '화', '수', '목', '금', '토', '일'],
       apiTitle: 'API 연동 설정',
-      apiSub: '완전 자동 발행은 각 플랫폼의 개발자 앱 심사·OAuth 동의가 필요합니다. 아래 카드에서 필요한 키와 난이도를 확인하고 api-server/.env에 입력하세요.',
+      apiSub: '완전 자동 발행은 각 플랫폼의 개발자 앱 심사·OAuth 동의가 필요합니다. YouTube는 아래 카드에서 Google 계정만 연결하면 이 브라우저에서 바로 업로드할 수 있고, 나머지 플랫폼은 api-server/.env에 입력하세요.',
       keyNotSet: '미설정 (시뮬레이션)', keySet: '입력됨 (로컬)',
       keyToggle: '로컬 .env에 입력 완료',
       keyToggleOnToast: '로컬 입력 표시를 켰어요. 실제 키 값은 브라우저에 저장하지 않습니다.',
@@ -739,7 +759,81 @@
       anAllTagsTh: '스레드에 5개 모두 넣기 (기본 1개)',
       anScoreUnit: '점',
       anRLen: '길이 최적', anRQuestion: '질문형 훅', anRNumber: '숫자 활용', anRKeyword: '키워드 포함', anRNoBanned: '금지어 0',
-      anRShorts: 'Shorts 최적', anRSave: '저장 유도', anRShort: '초단문 훅', anRXfit: '280자 안', anRComment: '댓글 유도', anRSearch: '검색 키워드'
+      anRShorts: 'Shorts 최적', anRSave: '저장 유도', anRShort: '초단문 훅', anRXfit: '280자 안', anRComment: '댓글 유도', anRSearch: '검색 키워드',
+      /* ── v1.3 YouTube 자동 업로드 (브라우저 OAuth · Resumable Upload) ── */
+      ytSecTitle: 'YouTube 자동 업로드 (브라우저 OAuth)',
+      ytSecSub: 'Google 계정으로 로그인해 이 브라우저에서 바로 유튜브에 올립니다. 공개 클라이언트 ID만 쓰고 Client Secret은 필요 없으며 저장하지 않습니다.',
+      ytOAuthBadge: 'v1.3 NEW',
+      ytClientLabel: 'Google OAuth 웹 클라이언트 ID',
+      ytClientPh: '1234567890-xxxxxxxx.apps.googleusercontent.com',
+      ytClientHint: '공개 클라이언트 ID만 붙여넣으세요. Client Secret(비밀값)은 절대 입력하지 마세요.',
+      ytClientSave: '저장',
+      ytClientClear: '삭제',
+      ytClientSaved: '저장됨 · 이 브라우저(localStorage)에만 보관',
+      ytClientSavedToast: 'Google OAuth 클라이언트 ID를 저장했어요.',
+      ytClientClearedToast: '클라이언트 ID를 삭제하고 YouTube 연결을 해제했어요.',
+      ytClientInvalid: '…apps.googleusercontent.com 으로 끝나는 웹 클라이언트 ID를 붙여넣어 주세요.',
+      ytGuideSummary: '📖 3분 설정 가이드 — Google Cloud Console에서 클라이언트 ID 만들기',
+      ytGuide1: 'console.cloud.google.com 접속 → 상단 프로젝트 선택 → 새 프로젝트 (예: Multipost Studio) → 만들기',
+      ytGuide2: 'API 및 서비스 → 라이브러리 → "YouTube Data API v3" 검색 → 사용(Enable)',
+      ytGuide3: 'API 및 서비스 → OAuth 동의 화면 → 외부(External) → 앱 이름·지원 이메일 입력 → 테스트 사용자에 본인 Gmail 추가 → 저장',
+      ytGuide4: 'API 및 서비스 → 사용자 인증 정보 → + 사용자 인증 정보 만들기 → OAuth 클라이언트 ID → 애플리케이션 유형 "웹 애플리케이션" → 승인된 자바스크립트 원본에 https://woncheollab.com 입력 → 만들기 → 클라이언트 ID를 복사해 위 입력칸에 붙여넣기',
+      ytGuideNote: '※ 로컬에서 시험할 때는 승인된 자바스크립트 원본에 http://localhost:8080 도 함께 추가하세요. Client Secret은 필요 없어요.',
+      ytOriginLabel: '승인된 자바스크립트 원본',
+      ytConnect: 'Google 계정 연결 (YouTube 권한)',
+      ytReconnect: 'Google 계정 다시 연결',
+      ytDisconnect: '연결 해제',
+      ytConnecting: '⏳ Google 로그인 창 여는 중…',
+      ytConnectedLabel: '연결됨',
+      ytNoChannelName: 'YouTube 채널',
+      ytExpires: '토큰 만료 {time} (약 1시간 유효 · 만료되면 다시 연결)',
+      ytScopes: '요청 권한: youtube.upload (영상 업로드) · youtube.readonly (채널 이름 확인)',
+      ytNeedClient: '먼저 위에 Google OAuth 웹 클라이언트 ID를 입력하고 저장해 주세요.',
+      ytConnectedToast: 'YouTube 연결 완료 — {channel}',
+      ytDisconnectedToast: 'YouTube 연결을 해제했어요.',
+      ytCancelled: 'Google 계정 연결이 취소됐어요.',
+      ytErrPopupClosed: 'Google 로그인 창을 닫아서 연결이 취소됐어요.',
+      ytErrPopupBlocked: '로그인 팝업이 차단됐어요. 이 사이트의 팝업을 허용하고 다시 연결해 주세요.',
+      ytAuthFailed: 'Google 로그인에 실패했어요 ({msg}).',
+      ytGisFail: 'Google 로그인 스크립트를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.',
+      ytNoChannel: '이 Google 계정에는 YouTube 채널이 없어요. 채널을 만든 뒤 다시 연결해 주세요.',
+      ytAuthFail: 'YouTube 권한을 확인하지 못했어요 ({msg}). 다시 연결해 주세요.',
+      ytLastConn: '지난 연결: {channel} · 토큰이 만료돼 다시 연결이 필요해요.',
+      ytUploadTitle: 'YouTube 바로 업로드',
+      ytUploadNotConn: 'YouTube 계정을 연결하면 여기서 영상까지 바로 올릴 수 있어요.',
+      ytUploadGoApi: 'API 연동 탭에서 연결',
+      ytPrivacyLabel: '공개 범위',
+      ytPrivPrivate: '비공개 (기본·안전)',
+      ytPrivUnlisted: '일부공개',
+      ytPrivPublic: '공개',
+      ytKidsLabel: '아동용 콘텐츠 (Made for Kids)',
+      ytKidsHint: '어린이용이 아니면 꺼 두세요 (기본 꺼짐 = 아님).',
+      ytUploadBtn: '🚀 유튜브에 바로 업로드',
+      ytUploading: '⏳ 업로드 중… {p}%',
+      ytUploadPrep: '⏳ 업로드 준비 중…',
+      ytUploadDone: '✅ 업로드 완료!',
+      ytUploadLink: '영상 링크',
+      ytUploadStudioLink: 'YouTube Studio에서 편집',
+      ytUploadAgain: '다시 업로드',
+      ytUploadAgainConfirm: '이 영상을 YouTube에 새 영상으로 한 번 더 올릴까요?',
+      ytUploadNoVideo: '먼저 영상을 올리거나 샘플 프리셋을 골라 주세요.',
+      ytUploadNoCopy: '먼저 5개 플랫폼 자동 변환으로 제목·설명을 만들어 주세요.',
+      ytUploadNeedsAuth: 'Google 계정 연결이 필요해요. API 연동 탭에서 연결해 주세요.',
+      ytUploadTitleMissing: 'YouTube 제목이 비어 있어요. 4단계에서 제목을 먼저 적어 주세요.',
+      ytUploadNote: '※ 심사(audit) 전 Google Cloud 프로젝트에서 API로 올린 영상은 YouTube가 비공개로 저장할 수 있어요. 그때는 YouTube Studio에서 공개로 바꾸세요.',
+      ytUploadDoneToast: 'YouTube에 업로드했어요!',
+      ytErrToast: '업로드에 실패했어요 — 아래 안내를 확인하세요.',
+      ytErrQuota: '오늘 유튜브 업로드 할당량을 다 썼어요 (하루 10,000 유닛 ≈ 업로드 약 6개). 내일 다시 시도하거나 Google Cloud Console에서 할당량 증액을 신청하세요.',
+      ytErrUploadLimit: '이 채널의 하루 업로드 한도에 도달했어요. 내일 다시 시도해 주세요.',
+      ytErrAuth: '권한이 없거나 로그인 토큰이 만료됐어요. API 연동 탭에서 다시 연결해 주세요.',
+      ytErrNoChannel: '이 Google 계정으로는 YouTube에 업로드할 수 없어요 (채널 없음 또는 권한 부족).',
+      ytErrForbidden: 'YouTube가 이 업로드를 거부했어요 (권한·심사·정책 확인 필요).',
+      ytErrBadRequest: '제목·설명·태그 형식이 YouTube 규칙에 맞지 않아요. ({msg})',
+      ytErrTooLarge: '영상 파일이 너무 커서 YouTube가 받을 수 없어요.',
+      ytErrServer: 'YouTube 서버에 일시적인 문제가 있어요. 잠시 뒤 다시 시도해 주세요.',
+      ytErrNetwork: '네트워크 오류로 업로드하지 못했어요. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.',
+      ytErrFile: '영상 파일을 읽지 못했어요. 다시 선택해 주세요.',
+      ytErrUnknown: '업로드에 실패했어요 ({msg}).'
     },
     en: {
       appTitle: 'Multipost Studio',
@@ -856,7 +950,7 @@
       entryCopy: 'Copy text', entryCopiedToast: 'Entry copy copied.',
       weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
       apiTitle: 'API setup',
-      apiSub: 'Fully automatic posting needs each platform’s developer app review and OAuth consent. Check keys and difficulty below, then fill api-server/.env.',
+      apiSub: 'Fully automatic posting needs each platform’s developer app review and OAuth consent. For YouTube, just connect your Google account in the card below to upload from this browser; for the others fill api-server/.env.',
       keyNotSet: 'Not set (dry-run)', keySet: 'Provided (local)',
       keyToggle: 'Added to my .env',
       keyToggleOnToast: 'Marked as provided. Actual secret values are never stored in this browser.',
@@ -941,7 +1035,81 @@
       anAllTagsTh: 'Put all 5 into the Threads post (default 1)',
       anScoreUnit: '',
       anRLen: 'Length fit', anRQuestion: 'Question hook', anRNumber: 'Uses a number', anRKeyword: 'Keyword in', anRNoBanned: '0 banned',
-      anRShorts: 'Shorts-ready', anRSave: 'Save prompt', anRShort: 'Short hook', anRXfit: 'Within 280', anRComment: 'Comment prompt', anRSearch: 'Search keyword'
+      anRShorts: 'Shorts-ready', anRSave: 'Save prompt', anRShort: 'Short hook', anRXfit: 'Within 280', anRComment: 'Comment prompt', anRSearch: 'Search keyword',
+      /* ── v1.3 YouTube auto upload (browser OAuth · Resumable Upload) ── */
+      ytSecTitle: 'YouTube auto upload (browser OAuth)',
+      ytSecSub: 'Sign in with Google to upload straight to YouTube from this browser. Only the public client ID is used — a client secret is never needed or stored.',
+      ytOAuthBadge: 'v1.3 NEW',
+      ytClientLabel: 'Google OAuth web client ID',
+      ytClientPh: '1234567890-xxxxxxxx.apps.googleusercontent.com',
+      ytClientHint: 'Paste only the public client ID. Never enter a client secret or password.',
+      ytClientSave: 'Save',
+      ytClientClear: 'Delete',
+      ytClientSaved: 'Saved · kept only in this browser (localStorage)',
+      ytClientSavedToast: 'Saved the Google OAuth client ID.',
+      ytClientClearedToast: 'Deleted the client ID and disconnected YouTube.',
+      ytClientInvalid: 'Paste a web client ID ending with .apps.googleusercontent.com.',
+      ytGuideSummary: '📖 3-minute setup guide — create a client ID in Google Cloud Console',
+      ytGuide1: 'Go to console.cloud.google.com → project selector → New Project (e.g. Multipost Studio) → Create',
+      ytGuide2: 'APIs & Services → Library → search "YouTube Data API v3" → Enable',
+      ytGuide3: 'APIs & Services → OAuth consent screen → External → app name & support email → add your own Gmail under Test users → Save',
+      ytGuide4: 'APIs & Services → Credentials → + Create credentials → OAuth client ID → Application type "Web application" → add https://woncheollab.com to Authorized JavaScript origins → Create → copy the Client ID into the box above',
+      ytGuideNote: '※ For local testing add http://localhost:8080 to Authorized JavaScript origins too. A client secret is not needed.',
+      ytOriginLabel: 'Authorized JavaScript origin',
+      ytConnect: 'Connect Google account (YouTube permission)',
+      ytReconnect: 'Reconnect Google account',
+      ytDisconnect: 'Disconnect',
+      ytConnecting: '⏳ Opening the Google sign-in window…',
+      ytConnectedLabel: 'Connected',
+      ytNoChannelName: 'YouTube channel',
+      ytExpires: 'Token expires {time} (about 1 hour · reconnect when expired)',
+      ytScopes: 'Scopes requested: youtube.upload (upload videos) · youtube.readonly (read channel name)',
+      ytNeedClient: 'Enter and save your Google OAuth web client ID above first.',
+      ytConnectedToast: 'YouTube connected — {channel}',
+      ytDisconnectedToast: 'YouTube disconnected.',
+      ytCancelled: 'Google sign-in was cancelled.',
+      ytErrPopupClosed: 'The Google sign-in window was closed, so the connection was cancelled.',
+      ytErrPopupBlocked: 'The sign-in popup was blocked. Allow popups for this site and press Connect again.',
+      ytAuthFailed: 'Google sign-in failed ({msg}).',
+      ytGisFail: 'Could not load the Google sign-in script. Check your internet connection.',
+      ytNoChannel: 'This Google account has no YouTube channel. Create one and connect again.',
+      ytAuthFail: 'Could not verify the YouTube permission ({msg}). Try connecting again.',
+      ytLastConn: 'Last connection: {channel} · token expired — connect again.',
+      ytUploadTitle: 'Upload straight to YouTube',
+      ytUploadNotConn: 'Connect your YouTube account and you can upload the video right here.',
+      ytUploadGoApi: 'Connect in the API tab',
+      ytPrivacyLabel: 'Visibility',
+      ytPrivPrivate: 'Private (default · safe)',
+      ytPrivUnlisted: 'Unlisted',
+      ytPrivPublic: 'Public',
+      ytKidsLabel: 'Made for Kids',
+      ytKidsHint: 'Leave off if this is not for children (default off = No).',
+      ytUploadBtn: '🚀 Upload to YouTube now',
+      ytUploading: '⏳ Uploading… {p}%',
+      ytUploadPrep: '⏳ Preparing upload…',
+      ytUploadDone: '✅ Uploaded!',
+      ytUploadLink: 'Video link',
+      ytUploadStudioLink: 'Edit in YouTube Studio',
+      ytUploadAgain: 'Upload again',
+      ytUploadAgainConfirm: 'Upload this video to YouTube again as a new video?',
+      ytUploadNoVideo: 'Upload a video or pick a sample preset first.',
+      ytUploadNoCopy: 'Create the title and description with the auto-convert first.',
+      ytUploadNeedsAuth: 'Connect your Google account first (API tab).',
+      ytUploadTitleMissing: 'The YouTube title is empty. Fill it in step 4 first.',
+      ytUploadNote: '※ Before your Cloud project passes the audit, YouTube may store API uploads as private. Switch to public in YouTube Studio in that case.',
+      ytUploadDoneToast: 'Uploaded to YouTube!',
+      ytErrToast: 'Upload failed — see the message below.',
+      ytErrQuota: 'The daily YouTube upload quota is used up (10,000 units/day ≈ about 6 uploads). Try again tomorrow or request a quota increase in Google Cloud Console.',
+      ytErrUploadLimit: 'This channel reached its daily upload limit. Try again tomorrow.',
+      ytErrAuth: 'Permission denied or the sign-in token expired. Reconnect in the API tab.',
+      ytErrNoChannel: 'This Google account cannot upload to YouTube (no channel or missing permission).',
+      ytErrForbidden: 'YouTube refused this upload (check permission, audit and policy).',
+      ytErrBadRequest: 'The title, description or tags do not match YouTube rules. ({msg})',
+      ytErrTooLarge: 'The video file is too large for YouTube.',
+      ytErrServer: 'The YouTube server had a problem. Try again shortly.',
+      ytErrNetwork: 'Network error during upload. Check your connection and try again.',
+      ytErrFile: 'Could not read the video file. Choose it again.',
+      ytErrUnknown: 'Upload failed ({msg}).'
     }
   };
 
@@ -951,6 +1119,7 @@
   let state;
   let currentVideoSrc = null;
   let currentObjectUrl = null;
+  let currentVideoFile = null; /* v1.3 — 업로드한 실제 File 객체(메모리, YouTube 업로드용) */
   let toastTimer = null;
   let els = {};
 
@@ -979,7 +1148,12 @@
       analysisKeyword: '',
       analysisAutoDesc: false,
       aiAnalysis: false,
-      aiClientId: ''
+      aiClientId: '',
+      /* v1.3 — YouTube 자동 업로드: 공개 클라이언트 ID · 채널 공개 정보 · 업로드 옵션 (토큰은 sessionStorage) */
+      ytClientId: '',
+      ytGranted: false,
+      ytChannel: null,
+      ytUploadOpts: { privacy: 'private', madeForKids: false }
     };
   }
 
@@ -1000,6 +1174,12 @@
       state.analysisAutoDesc = !!saved.analysisAutoDesc;
       state.aiAnalysis = !!saved.aiAnalysis;
       state.aiClientId = typeof saved.aiClientId === 'string' ? saved.aiClientId : '';
+      state.ytClientId = typeof saved.ytClientId === 'string' ? saved.ytClientId.trim() : '';
+      state.ytGranted = !!saved.ytGranted;
+      state.ytChannel = (saved.ytChannel && typeof saved.ytChannel === 'object') ? saved.ytChannel : null;
+      state.ytUploadOpts = Object.assign({ privacy: 'private', madeForKids: false }, saved.ytUploadOpts || {});
+      if (YT_PRIVACY.indexOf(state.ytUploadOpts.privacy) < 0) state.ytUploadOpts.privacy = 'private';
+      state.ytUploadOpts.madeForKids = !!state.ytUploadOpts.madeForKids;
       state.analysis = (saved.analysis && typeof saved.analysis === 'object' && saved.analysis.platforms) ? saved.analysis : null;
       if (state.analysis) {
         if (!state.analysis.applied) state.analysis.applied = { youtube: false, instagram: false, tiktok: false, x: false, threads: false };
@@ -1408,6 +1588,7 @@
     const preset = PRESETS[id];
     if (!preset) return;
     if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
+    currentVideoFile = null;
     state.video = {
       source: 'sample', sampleId: id, name: preset.fileName,
       width: preset.w, height: preset.h, duration: preset.duration,
@@ -1440,6 +1621,7 @@
     if (!okType) { toast(t('videoErrorToast')); return; }
     if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
     currentObjectUrl = URL.createObjectURL(file);
+    currentVideoFile = file;
     currentVideoSrc = currentObjectUrl;
     state.video = { source: 'file', sampleId: null, name: file.name, width: 0, height: 0, duration: 0, sizeMB: file.size / 1048576 };
     /* v1.1 — 새 영상: 이전 분석 결과 초기화 */
@@ -2526,11 +2708,13 @@
             <button type="button" class="btn-copy-only" data-action="copy-only" data-platform="${p}" ${hasCopy ? '' : 'disabled'}>${esc(t('btnCopyOnly'))}</button>
           </div>
           <div class="pv-url">${esc(t('uploadUrlNote', { url: UPLOAD_HOST[p] }))}</div>
+          ${p === 'youtube' ? '<div class="yt-up" id="ytUploadPanel"></div>' : ''}
         </div>
       </article>`;
     }).join('');
     if (els.hubEmpty) els.hubEmpty.hidden = true;
     updatePreviewTexts();
+    renderYtUploadPanel();
     playPreviewVideos();
   }
 
@@ -2879,6 +3063,7 @@
           <a class="btn-link" href="${esc(meta.consoleUrl)}" target="_blank" rel="noopener noreferrer">${esc(t('apiConsole'))} ↗</a>
           <label class="key-toggle"><span class="switch sm"><input type="checkbox" data-action="key-toggle" data-platform="${p}" ${isSet ? 'checked' : ''} aria-label="${esc(t('keyToggle'))}"><span></span></span><span>${esc(t('keyToggle'))}</span></label>
         </div>
+        ${p === 'youtube' ? ytOAuthHtml() : ''}
       </article>`;
     }).join('');
   }
@@ -2925,6 +3110,603 @@
 
   function renderQuickCode() {
     els.quickCode.textContent = quickCodeText();
+  }
+
+  /* ════════════════════════════════════════════════════════════════
+   * 12.5 v1.3 — YouTube 자동 업로드 (Google Identity Services OAuth · Data API v3 Resumable Upload)
+   *   · 공개 OAuth 웹 클라이언트 ID만 사용 — Client Secret은 입력·저장하지 않는다
+   *   · gis 스크립트(accounts.google.com/gsi/client)는 '저장' 또는 'Google 계정 연결'을 누를 때만 지연 로드
+   *   · 액세스 토큰(약 1시간)은 이 탭의 sessionStorage에만, 채널 공개 정보만 localStorage에 저장
+   *   · 실제 업로드는 사용자가 '🚀 유튜브에 바로 업로드'를 누를 때만 실행된다
+   * ════════════════════════════════════════════════════════════════ */
+  let ytToken = null;
+  let ytTokenClient = null;
+  let ytConnecting = false;
+  let ytAuthMsg = { text: '', error: false };
+  let ytUpload = { status: 'idle', percent: 0, videoId: '', error: '', xhr: null };
+  let gisPromise = null;
+  const YT_PRIVACY_KEYS = { private: 'ytPrivPrivate', unlisted: 'ytPrivUnlisted', public: 'ytPrivPublic' };
+
+  function isValidGoogleClientId(id) {
+    return /^[0-9A-Za-z_-]{10,}\.apps\.googleusercontent\.com$/.test(String(id || '').trim());
+  }
+
+  function loadYtToken() {
+    try {
+      const t = JSON.parse(sessionStorage.getItem(YT_OAUTH.tokenKey) || 'null');
+      if (t && t.accessToken && Number(t.expiresAt) > Date.now() + 15000) return t;
+    } catch (e) { /* noop */ }
+    return null;
+  }
+
+  function saveYtToken(t) {
+    try {
+      if (t) sessionStorage.setItem(YT_OAUTH.tokenKey, JSON.stringify(t));
+      else sessionStorage.removeItem(YT_OAUTH.tokenKey);
+    } catch (e) { /* noop */ }
+  }
+
+  function ytConnected() {
+    if (!ytToken) ytToken = loadYtToken();
+    if (ytToken && Number(ytToken.expiresAt) <= Date.now() + 15000) { ytToken = null; saveYtToken(null); }
+    return !!ytToken;
+  }
+
+  function formatYtExpiry(ms) {
+    const d = new Date(Number(ms) || Date.now());
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    if (ymdLocal(d) === todayStr()) return `${hh}:${mm}`;
+    return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+  }
+
+  /* gis 스크립트는 이 함수를 통해서만, 사용자가 저장/연결을 누를 때 지연 로드한다
+     (첫 로드 외부 요청 0건 · 오프라인 동작 원칙 유지) */
+  function loadGis() {
+    if (window.google && window.google.accounts && window.google.accounts.oauth2) return Promise.resolve(true);
+    if (gisPromise) return gisPromise;
+    gisPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = YT_OAUTH.gisSrc;
+      s.async = true;
+      s.defer = true;
+      s.dataset.ytGis = '1';
+      s.onload = () => {
+        if (window.google && window.google.accounts && window.google.accounts.oauth2) resolve(true);
+        else { gisPromise = null; reject(new Error('gis-missing')); }
+      };
+      s.onerror = () => { gisPromise = null; try { s.remove(); } catch (e) { /* noop */ } reject(new Error('gis-load-failed')); };
+      document.head.appendChild(s);
+    });
+    return gisPromise;
+  }
+
+  function setYtClientErr(text) {
+    const el = $('ytClientErr');
+    if (!el) return;
+    el.textContent = text || '';
+    el.hidden = !text;
+  }
+
+  function setYtAuthMsg(text, isError) {
+    ytAuthMsg = { text: text || '', error: !!isError };
+  }
+
+  function ytOAuthHtml() {
+    const cid = state.ytClientId || '';
+    return `<div class="yt-oauth" id="ytOAuth">
+        <div class="yt-oauth-head">
+          <span class="yt-oauth-badge">${esc(t('ytOAuthBadge'))}</span>
+          <h3>${esc(t('ytSecTitle'))}</h3>
+        </div>
+        <p class="yt-oauth-sub">${esc(t('ytSecSub'))}</p>
+        <div class="field yt-client-field">
+          <label for="ytClientId">${esc(t('ytClientLabel'))}</label>
+          <input id="ytClientId" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(cid)}" placeholder="${esc(t('ytClientPh'))}">
+          <p class="yt-client-hint" id="ytClientHint">${esc(t('ytClientHint'))}</p>
+          <div class="yt-client-actions">
+            <button type="button" class="btn-primary btn-yt-sm" id="btnYtSaveId" data-yt-action="save">${esc(t('ytClientSave'))}</button>
+            <button type="button" class="btn-secondary btn-yt-sm" id="btnYtClearId" data-yt-action="clear" ${cid ? '' : 'hidden'}>${esc(t('ytClientClear'))}</button>
+            <span class="yt-saved-chip" id="ytClientSaved" ${isValidGoogleClientId(cid) ? '' : 'hidden'}>✓ ${esc(t('ytClientSaved'))}</span>
+          </div>
+          <p class="yt-client-err" id="ytClientErr" role="alert" hidden></p>
+        </div>
+        <details class="yt-guide" id="ytGuide">
+          <summary>${esc(t('ytGuideSummary'))}</summary>
+          <ol class="yt-guide-steps">
+            <li>${esc(t('ytGuide1'))}</li>
+            <li>${esc(t('ytGuide2'))}</li>
+            <li>${esc(t('ytGuide3'))}</li>
+            <li>${esc(t('ytGuide4'))}</li>
+          </ol>
+          <p class="yt-origin"><span>${esc(t('ytOriginLabel'))}</span><code>https://woncheollab.com</code></p>
+          <p class="yt-guide-note">${esc(t('ytGuideNote'))}</p>
+        </details>
+        <div class="yt-conn-area" id="ytConnArea">${ytConnAreaHtml()}</div>
+        <p class="yt-scopes">${esc(t('ytScopes'))}</p>
+      </div>`;
+  }
+
+  function ytConnAreaHtml() {
+    const conn = ytConnected();
+    const ch = state.ytChannel;
+    const msg = ytAuthMsg.text
+      ? `<p class="yt-auth-msg ${ytAuthMsg.error ? 'err' : 'ok'}" id="ytAuthMsg" role="${ytAuthMsg.error ? 'alert' : 'status'}">${esc(ytAuthMsg.text)}</p>`
+      : '';
+    if (conn) {
+      const exp = formatYtExpiry(ytToken.expiresAt);
+      const title = (ch && ch.title) || t('ytNoChannelName');
+      const thumb = (ch && ch.thumb)
+        ? `<img class="yt-conn-thumb" src="${esc(ch.thumb)}" alt="" referrerpolicy="no-referrer">`
+        : `<span class="yt-conn-thumb yt-conn-fallback" aria-hidden="true">▶</span>`;
+      return `<div class="yt-conn-box" id="ytConnBox">
+          ${thumb}
+          <div class="yt-conn-text">
+            <div class="yt-conn-name"><b id="ytChannelTitle">${esc(title)}</b><span class="yt-conn-badge">✓ ${esc(t('ytConnectedLabel'))}</span></div>
+            <div class="yt-conn-exp" id="ytTokenExp">${esc(t('ytExpires', { time: exp }))}</div>
+          </div>
+        </div>
+        ${msg}
+        <div class="yt-conn-btns">
+          <button type="button" class="btn-secondary btn-yt-sm" data-yt-action="connect" ${ytConnecting ? 'disabled' : ''}>${esc(t('ytReconnect'))}</button>
+          <button type="button" class="btn-ghost-mini btn-yt-disconnect" data-yt-action="disconnect">${esc(t('ytDisconnect'))}</button>
+        </div>`;
+    }
+    const last = ch ? `<p class="yt-last-conn" id="ytLastConn">${esc(t('ytLastConn', { channel: ch.title || '' }))}</p>` : '';
+    return `<div class="yt-conn-off">
+        ${last}
+        <button type="button" class="btn-primary btn-yt-connect" id="btnYtConnect" data-yt-action="connect" ${ytConnecting ? 'disabled' : ''}>${ytConnecting ? esc(t('ytConnecting')) : esc(t('ytConnect'))}</button>
+      </div>${msg}`;
+  }
+
+  /* API 카드 안 YouTube OAuth 영역만 다시 그린다 (입력칸 포커스 유지) */
+  function updateYtOAuthDom() {
+    const area = $('ytConnArea');
+    if (area) area.innerHTML = ytConnAreaHtml();
+    const savedChip = $('ytClientSaved');
+    if (savedChip) savedChip.hidden = !isValidGoogleClientId(state.ytClientId || '');
+    const clearBtn = $('btnYtClearId');
+    if (clearBtn) clearBtn.hidden = !(state.ytClientId || '');
+    const input = $('ytClientId');
+    if (input && document.activeElement !== input) input.value = state.ytClientId || '';
+    renderYtUploadPanel();
+  }
+
+  function scrollToYtOAuth() {
+    setTimeout(() => {
+      const el = $('ytOAuth');
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 80);
+  }
+
+  function ytSaveClientId(silent) {
+    const input = $('ytClientId');
+    const val = String(input ? input.value : state.ytClientId || '').trim();
+    if (!isValidGoogleClientId(val)) {
+      setYtClientErr(t('ytClientInvalid'));
+      if (!silent) toast(t('ytClientInvalid'));
+      return false;
+    }
+    state.ytClientId = val;
+    save();
+    setYtClientErr('');
+    updateYtOAuthDom();
+    /* Client ID를 저장한 시점부터 gis 스크립트를 미리 받아 둔다 (지연 로드) */
+    loadGis().catch(() => {});
+    if (!silent) toast(t('ytClientSavedToast'));
+    return true;
+  }
+
+  function ytClearClientId() {
+    state.ytClientId = '';
+    save();
+    if (ytConnected() || state.ytChannel) ytDisconnect(true);
+    const input = $('ytClientId');
+    if (input) input.value = '';
+    ytAuthMsg = { text: '', error: false };
+    setYtClientErr('');
+    updateYtOAuthDom();
+    toast(t('ytClientClearedToast'));
+  }
+
+  function ytAuthErrorText(err) {
+    if (!err) return t('ytCancelled');
+    const type = String((err && err.type) || (err && err.error) || '');
+    const desc = String((err && err.error_description) || (err && err.message) || '');
+    if (type === 'popup_closed' || type === 'popup_closed_by_user') return t('ytErrPopupClosed');
+    if (type === 'popup_failed_to_open') return t('ytErrPopupBlocked');
+    if (type === 'access_denied') return t('ytCancelled');
+    return t('ytAuthFailed', { msg: truncateChars(desc || type || 'unknown', 80) });
+  }
+
+  function ytApiError(status, json) {
+    const err = (json && json.error) || {};
+    const first = (err.errors && err.errors[0]) || {};
+    return {
+      ytApi: true,
+      status: Number(status) || 0,
+      reason: String(first.reason || err.status || ''),
+      apiMessage: String(err.message || (json && json.error_description) || '')
+    };
+  }
+
+  /* YouTube API 오류를 친절한 한글 안내로 변환 (할당량 초과 · 권한 부족 · 토큰 만료 등) */
+  function ytErrorText(e) {
+    const status = Number((e && e.status) || 0);
+    const reason = String((e && e.reason) || '').toLowerCase();
+    const msg = String((e && e.apiMessage) || (e && e.message) || '').trim();
+    if (status === 401 || reason === 'authexpired' || reason === 'unauthorized' || /invalid credentials|invalid_grant/i.test(msg)) return t('ytErrAuth');
+    if (status === 403 && (reason === 'quotaexceeded' || reason === 'dailylimitexceeded' || /quota/i.test(reason + ' ' + msg))) return t('ytErrQuota');
+    if (reason === 'uploadlimitexceeded') return t('ytErrUploadLimit');
+    if (reason === 'youtubesignuprequired') return t('ytErrNoChannel');
+    if (status === 403 || status === 401) return t('ytErrForbidden') + (reason ? ' (' + reason + ')' : '');
+    if (status === 413) return t('ytErrTooLarge');
+    if (status === 400 || status === 404) return t('ytErrBadRequest', { msg: truncateChars(msg || reason || ('HTTP ' + status), 140) });
+    if (status === 0) return t('ytErrNetwork');
+    if (status >= 500) return t('ytErrServer') + ' (HTTP ' + status + ')';
+    return t('ytErrUnknown', { msg: truncateChars(msg || reason || ('HTTP ' + status), 140) });
+  }
+
+  async function fetchYtChannel() {
+    let res;
+    try {
+      res = await fetch(YT_OAUTH.channelsUrl, { headers: { 'Authorization': 'Bearer ' + ytToken.accessToken } });
+    } catch (e) { throw ytApiError(0, null); }
+    let j = null;
+    try { j = await res.json(); } catch (e) { j = null; }
+    if (!res.ok) throw ytApiError(res.status, j);
+    const it = j && j.items && j.items[0];
+    if (!it) return null;
+    const sn = it.snippet || {};
+    const th = sn.thumbnails || {};
+    return {
+      id: String(it.id || ''),
+      title: String(sn.title || ''),
+      thumb: String((th.default && th.default.url) || (th.medium && th.medium.url) || '')
+    };
+  }
+
+  function ytConnect() {
+    if (ytConnecting) return;
+    /* 입력칸에 유효한 ID가 아직 저장 전이면 먼저 저장해 준다 */
+    const input = $('ytClientId');
+    const typed = String(input ? input.value : '').trim();
+    if (typed && typed !== state.ytClientId && isValidGoogleClientId(typed)) {
+      state.ytClientId = typed;
+      save();
+      updateYtOAuthDom();
+      loadGis().catch(() => {});
+    }
+    const cid = state.ytClientId || '';
+    if (!isValidGoogleClientId(cid)) {
+      setYtClientErr(t('ytClientInvalid'));
+      toast(t('ytNeedClient'));
+      if (input) { try { input.focus(); } catch (e) { /* noop */ } }
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setYtAuthMsg(t('ytGisFail'), true);
+      updateYtOAuthDom();
+      return;
+    }
+    ytConnecting = true;
+    ytAuthMsg = { text: '', error: false };
+    updateYtOAuthDom();
+    loadGis().then(() => {
+      try {
+        ytTokenClient = window.google.accounts.oauth2.initTokenClient({
+          client_id: cid,
+          scope: YT_OAUTH.scopes,
+          callback: (resp) => { handleYtTokenResponse(resp); },
+          error_callback: (err) => {
+            ytConnecting = false;
+            setYtAuthMsg(ytAuthErrorText(err), true);
+            updateYtOAuthDom();
+            toast(ytAuthMsg.text);
+          }
+        });
+        ytTokenClient.requestAccessToken({ prompt: state.ytGranted ? '' : 'consent' });
+      } catch (e) {
+        ytConnecting = false;
+        setYtAuthMsg(t('ytGisFail'), true);
+        updateYtOAuthDom();
+        toast(ytAuthMsg.text);
+      }
+    }).catch(() => {
+      ytConnecting = false;
+      setYtAuthMsg(t('ytGisFail'), true);
+      updateYtOAuthDom();
+      toast(ytAuthMsg.text);
+    });
+  }
+
+  async function handleYtTokenResponse(resp) {
+    if (!resp || resp.error || !resp.access_token) {
+      ytConnecting = false;
+      setYtAuthMsg(ytAuthErrorText(resp), true);
+      updateYtOAuthDom();
+      toast(ytAuthMsg.text);
+      return;
+    }
+    const expiresIn = Number(resp.expires_in) || 3599;
+    ytToken = { accessToken: resp.access_token, expiresAt: Date.now() + expiresIn * 1000, scope: resp.scope || YT_OAUTH.scopes };
+    saveYtToken(ytToken);
+    state.ytGranted = true;
+    save();
+    try {
+      const ch = await fetchYtChannel();
+      ytConnecting = false;
+      if (ch === null) {
+        ytToken = null;
+        saveYtToken(null);
+        state.ytChannel = null;
+        save();
+        setYtAuthMsg(t('ytNoChannel'), true);
+        updateYtOAuthDom();
+        toast(t('ytNoChannel'));
+        return;
+      }
+      state.ytChannel = ch;
+      save();
+      setYtAuthMsg('', false);
+      updateYtOAuthDom();
+      toast(t('ytConnectedToast', { channel: ch.title || t('ytNoChannelName') }));
+    } catch (e) {
+      ytConnecting = false;
+      if (e && e.status === 401) { ytToken = null; saveYtToken(null); setYtAuthMsg(t('ytErrAuth'), true); }
+      else setYtAuthMsg(t('ytAuthFail', { msg: truncateChars((e && e.apiMessage) || ('HTTP ' + ((e && e.status) || 0)), 60) }), true);
+      updateYtOAuthDom();
+      toast(ytAuthMsg.text);
+    }
+  }
+
+  function ytDisconnect(silent) {
+    if (ytUpload && ytUpload.xhr) { try { ytUpload.xhr.abort(); } catch (e) { /* noop */ } }
+    ytToken = null;
+    saveYtToken(null);
+    state.ytChannel = null;
+    save();
+    ytAuthMsg = { text: '', error: false };
+    ytUpload = { status: 'idle', percent: 0, videoId: '', error: '', xhr: null };
+    updateYtOAuthDom();
+    if (!silent) toast(t('ytDisconnectedToast'));
+  }
+
+  /* ── 업로드 메타데이터: 4단계 YouTube 제목·설명에서 태그 추출 ── */
+  function buildYtTags(description) {
+    const tags = [];
+    const re = /#([^\s#<>]{1,40})/g;
+    let m;
+    while ((m = re.exec(description || ''))) {
+      const tag = m[1].replace(/[.,!?~:;'"()\[\]{}]/g, '').trim();
+      if (!tag || tags.indexOf(tag) >= 0) continue;
+      tags.push(tag);
+    }
+    return tags;
+  }
+
+  function buildYtMetadata() {
+    const g = state.generated && state.generated.youtube;
+    if (!g) return null;
+    const title = truncateChars(String(g.title || '').replace(/[<>]/g, '').trim(), YT_OAUTH.maxTitle);
+    const description = chars(String(g.body || '').replace(/[<>]/g, '')).slice(0, YT_OAUTH.maxDesc).join('');
+    const all = buildYtTags(description);
+    const tags = [];
+    let total = 0;
+    all.forEach((tg) => {
+      const add = tg.length + (tags.length ? 1 : 0);
+      if (total + add <= YT_OAUTH.maxTagsChars) { tags.push(tg); total += add; }
+    });
+    return {
+      snippet: { title: title, description: description, tags: tags, categoryId: YT_OAUTH.categoryId },
+      status: { privacyStatus: state.ytUploadOpts.privacy, selfDeclaredMadeForKids: !!state.ytUploadOpts.madeForKids }
+    };
+  }
+
+  async function getVideoBlobForUpload() {
+    if (state.video.source === 'none') return null;
+    if (state.video.source === 'file') return currentVideoFile || null;
+    if (state.video.source === 'sample') {
+      const preset = PRESETS[state.video.sampleId];
+      if (!preset) return null;
+      const res = await fetch(preset.sample);
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      if (!blob || !blob.size) return null;
+      return new File([blob], preset.fileName, { type: blob.type || 'video/mp4' });
+    }
+    return null;
+  }
+
+  /* 1단계: Resumable Upload 세션 생성 → 업로드 URL(Location) 받기 */
+  async function createYtUploadSession(meta, blob) {
+    let res;
+    try {
+      res = await fetch(YT_OAUTH.uploadSessionUrl, {
+        method: 'POST',
+        headers: {
+          'Authorization': 'Bearer ' + ytToken.accessToken,
+          'Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Type': blob.type || 'video/mp4',
+          'X-Upload-Content-Length': String(blob.size)
+        },
+        body: JSON.stringify(meta)
+      });
+    } catch (e) { throw ytApiError(0, null); }
+    if (!res.ok) {
+      let j = null;
+      try { j = await res.json(); } catch (e) { j = null; }
+      throw ytApiError(res.status, j);
+    }
+    const loc = res.headers.get('Location') || res.headers.get('location');
+    /* Location 헤더를 CORS로 읽을 수 없는 환경이면 빈 문자열을 돌려주고 multipart 업로드로 대체한다 */
+    return loc || '';
+  }
+
+  /* 2단계 대체 경로: Location을 읽을 수 없을 때만 uploadType=multipart(메타데이터+영상 한 번에)로 업로드.
+     같은 UploadServer 엔드포인트를 쓰며 XMLHttpRequest.upload.onprogress로 진행률을 동일하게 표시한다. */
+  function uploadYtMultipart(meta, blob) {
+    return new Promise((resolve, reject) => {
+      const boundary = '----multipoststudio' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      const type = blob.type || 'video/mp4';
+      const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: ${type}\r\n\r\n`;
+      const tail = `\r\n--${boundary}--\r\n`;
+      const body = new Blob([head, blob, tail]);
+      const xhr = new XMLHttpRequest();
+      ytUpload.xhr = xhr;
+      xhr.open('POST', YT_OAUTH.uploadMultipartUrl, true);
+      xhr.setRequestHeader('Authorization', 'Bearer ' + ytToken.accessToken);
+      xhr.setRequestHeader('Content-Type', 'multipart/related; boundary=' + boundary);
+      xhr.upload.onprogress = (ev) => {
+        if (!ev.lengthComputable || !ev.total) return;
+        const pct = Math.max(0, Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+        if (pct !== ytUpload.percent) { ytUpload.percent = pct; updateYtProgressDom(); }
+      };
+      xhr.onload = () => {
+        let j = null;
+        try { j = JSON.parse(xhr.responseText || 'null'); } catch (e) { j = null; }
+        if (xhr.status >= 200 && xhr.status < 300 && j && j.id) resolve(j);
+        else reject(ytApiError(xhr.status, j));
+      };
+      xhr.onerror = () => reject(ytApiError(0, null));
+      xhr.onabort = () => reject(ytApiError(0, null));
+      xhr.ontimeout = () => reject(ytApiError(0, null));
+      try { xhr.send(body); } catch (e) { reject(ytApiError(0, null)); }
+    });
+  }
+
+  /* 2단계: 영상 Blob을 PUT 전송 (XMLHttpRequest.upload.onprogress로 진행률 표시) */
+  function putYtVideo(loc, blob) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      ytUpload.xhr = xhr;
+      xhr.open('PUT', loc, true);
+      xhr.setRequestHeader('Content-Type', blob.type || 'video/mp4');
+      xhr.upload.onprogress = (ev) => {
+        if (!ev.lengthComputable || !ev.total) return;
+        const pct = Math.max(0, Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+        if (pct !== ytUpload.percent) { ytUpload.percent = pct; updateYtProgressDom(); }
+      };
+      xhr.onload = () => {
+        let j = null;
+        try { j = JSON.parse(xhr.responseText || 'null'); } catch (e) { j = null; }
+        if (xhr.status >= 200 && xhr.status < 300 && j && j.id) resolve(j);
+        else reject(ytApiError(xhr.status, j));
+      };
+      xhr.onerror = () => reject(ytApiError(0, null));
+      xhr.onabort = () => reject(ytApiError(0, null));
+      xhr.ontimeout = () => reject(ytApiError(0, null));
+      try { xhr.send(blob); } catch (e) { reject(ytApiError(0, null)); }
+    });
+  }
+
+  function updateYtProgressDom() {
+    const box = $('ytUploadPanel');
+    if (!box) return;
+    const bar = box.querySelector('.yt-prog-bar span');
+    if (bar) bar.style.width = ytUpload.percent + '%';
+    const pct = box.querySelector('.yt-prog-pct');
+    if (pct) pct.textContent = ytUpload.percent + '%';
+    const prog = box.querySelector('.yt-prog');
+    if (prog) prog.setAttribute('aria-valuenow', String(ytUpload.percent));
+    const msg = box.querySelector('.yt-prog-msg');
+    if (msg) msg.textContent = t('ytUploading', { p: ytUpload.percent });
+    const btn = box.querySelector('[data-action="yt-upload"]');
+    if (btn) btn.textContent = t('ytUploading', { p: ytUpload.percent });
+  }
+
+  function ytUploadPanelHtml() {
+    if (!ytConnected()) {
+      return `<div class="yt-up-off" id="ytUpOff">
+          <div class="yt-up-head"><span class="yt-up-ico" aria-hidden="true">▶</span><strong>${esc(t('ytUploadTitle'))}</strong></div>
+          <p class="yt-up-note" id="ytUploadNote">${esc(t('ytUploadNotConn'))}</p>
+          <button type="button" class="btn-yt-goapi" id="btnYtGoApi" data-action="yt-go-api">${esc(t('ytUploadGoApi'))} →</button>
+        </div>`;
+    }
+    const u = ytUpload;
+    const opts = state.ytUploadOpts;
+    const busy = u.status === 'preparing' || u.status === 'uploading';
+    const pct = busy ? u.percent : (u.status === 'done' ? 100 : 0);
+    const selOpts = YT_PRIVACY.map((v) => `<option value="${v}" ${opts.privacy === v ? 'selected' : ''}>${esc(t(YT_PRIVACY_KEYS[v]))}</option>`).join('');
+    let prog = '';
+    if (busy) {
+      prog = `<div class="yt-prog" id="ytProg" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${esc(t('ytUploadTitle'))}">
+            <div class="yt-prog-bar"><span style="width:${pct}%"></span></div>
+            <span class="yt-prog-pct" id="ytProgPct">${pct}%</span>
+          </div>
+          <p class="yt-prog-msg" id="ytProgMsg">${esc(u.status === 'preparing' ? t('ytUploadPrep') : t('ytUploading', { p: pct }))}</p>`;
+    }
+    let res = '';
+    if (u.status === 'done' && u.videoId) {
+      const vid = esc(u.videoId);
+      res = `<div class="yt-result" id="ytResult">
+            <div class="yt-result-head">${esc(t('ytUploadDone'))}</div>
+            <div class="yt-result-row"><span class="yt-result-l">${esc(t('ytUploadLink'))}</span>
+              <a class="yt-result-link" id="ytVideoLink" href="https://youtu.be/${vid}" target="_blank" rel="noopener noreferrer">https://youtu.be/${vid}</a>
+            </div>
+            <a class="yt-studio-link" id="ytStudioLink" href="https://studio.youtube.com/video/${vid}/edit" target="_blank" rel="noopener noreferrer">${esc(t('ytUploadStudioLink'))} ↗</a>
+          </div>`;
+    }
+    let err = '';
+    if (u.status === 'error' && u.error) {
+      err = `<p class="yt-up-err" id="ytUploadErr" role="alert">${esc(u.error)}</p>`;
+    }
+    const btnLabel = busy ? t('ytUploading', { p: pct }) : (u.status === 'done' ? t('ytUploadAgain') : t('ytUploadBtn'));
+    const chan = (state.ytChannel && state.ytChannel.title) || t('ytConnectedLabel');
+    return `<div class="yt-up-on" id="ytUpOn">
+        <div class="yt-up-head"><span class="yt-up-ico" aria-hidden="true">▶</span><strong>${esc(t('ytUploadTitle'))}</strong><span class="yt-up-conn" title="${esc(chan)}">${esc(chan)}</span></div>
+        <div class="yt-up-opts">
+          <div class="field yt-up-field">
+            <label for="ytPrivacy">${esc(t('ytPrivacyLabel'))}</label>
+            <select id="ytPrivacy" data-action="yt-privacy" ${busy ? 'disabled' : ''}>${selOpts}</select>
+          </div>
+        </div>
+        <label class="yt-kids" for="ytKids"><input type="checkbox" id="ytKids" data-action="yt-kids" ${opts.madeForKids ? 'checked' : ''} ${busy ? 'disabled' : ''}><span>${esc(t('ytKidsLabel'))}</span></label>
+        <p class="yt-kids-hint">${esc(t('ytKidsHint'))}</p>
+        ${prog}${res}${err}
+        <button type="button" class="btn-yt-upload" id="btnYtUpload" data-action="yt-upload" ${busy ? 'disabled' : ''}>${esc(btnLabel)}</button>
+        <p class="yt-up-honest">${esc(t('ytUploadNote'))}</p>
+      </div>`;
+  }
+
+  function renderYtUploadPanel() {
+    const box = $('ytUploadPanel');
+    if (!box) return;
+    box.innerHTML = ytUploadPanelHtml();
+  }
+
+  async function startYtUpload() {
+    if (ytUpload.status === 'preparing' || ytUpload.status === 'uploading') return;
+    if (ytUpload.status === 'done' && !window.confirm(t('ytUploadAgainConfirm'))) return;
+    if (!ytConnected()) { toast(t('ytUploadNeedsAuth')); renderYtUploadPanel(); return; }
+    const g = state.generated && state.generated.youtube;
+    if (!g) { toast(t('ytUploadNoCopy')); return; }
+    const meta = buildYtMetadata();
+    if (!meta || !meta.snippet.title) { toast(t('ytUploadTitleMissing')); return; }
+    if (state.video.source === 'none') { toast(t('ytUploadNoVideo')); return; }
+    ytUpload = { status: 'preparing', percent: 0, videoId: '', error: '', xhr: null };
+    renderYtUploadPanel();
+    try {
+      const blob = await getVideoBlobForUpload();
+      if (!blob || !blob.size) { ytUpload.status = 'error'; ytUpload.error = t('ytErrFile'); renderYtUploadPanel(); toast(t('ytErrToast')); return; }
+      const loc = await createYtUploadSession(meta, blob);
+      ytUpload.status = 'uploading';
+      ytUpload.percent = 0;
+      renderYtUploadPanel();
+      const data = loc ? await putYtVideo(loc, blob) : await uploadYtMultipart(meta, blob);
+      ytUpload.status = 'done';
+      ytUpload.percent = 100;
+      ytUpload.videoId = String(data.id || '');
+      ytUpload.xhr = null;
+      renderYtUploadPanel();
+      toast(t('ytUploadDoneToast'));
+    } catch (err) {
+      ytUpload.xhr = null;
+      ytUpload.status = 'error';
+      ytUpload.error = ytErrorText(err);
+      renderYtUploadPanel();
+      toast(t('ytErrToast'));
+    }
   }
 
   /* ════════════════════════════════════════════════════════════════
@@ -3053,7 +3835,7 @@
 
   function updateStaticTexts() {
     document.documentElement.lang = state.lang === 'ko' ? 'ko' : 'en';
-    document.title = state.lang === 'ko' ? '멀티포스트 스튜디오 v1.2' : 'Multipost Studio v1.2';
+    document.title = state.lang === 'ko' ? '멀티포스트 스튜디오 v1.3' : 'Multipost Studio v1.3';
     document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.getAttribute('data-i18n')); });
     document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => { el.setAttribute('placeholder', t(el.getAttribute('data-i18n-placeholder'))); });
     document.querySelectorAll('.lang-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.lang === state.lang));
@@ -3234,15 +4016,28 @@
 
     /* 미리보기 */
     els.previewGrid.addEventListener('change', (e) => {
-      const c = e.target.closest('input[data-action="toggle"]');
-      if (c) setEnabled(c.dataset.platform, c.checked);
+      const tgt = e.target;
+      if (!tgt || !tgt.dataset) return;
+      if (tgt.dataset.action === 'toggle') { setEnabled(tgt.dataset.platform, tgt.checked); return; }
+      /* v1.3 — YouTube 업로드 옵션 (공개 범위 · 아동용 여부) */
+      if (tgt.dataset.action === 'yt-privacy') {
+        state.ytUploadOpts.privacy = YT_PRIVACY.indexOf(tgt.value) >= 0 ? tgt.value : 'private';
+        save();
+        return;
+      }
+      if (tgt.dataset.action === 'yt-kids') {
+        state.ytUploadOpts.madeForKids = !!tgt.checked;
+        save();
+      }
     });
     els.previewGrid.addEventListener('click', (e) => {
       const b = e.target.closest('[data-action]');
       if (!b) return;
-      const p = b.dataset.platform;
-      if (b.dataset.action === 'copy-open') copyOpen(p);
-      else if (b.dataset.action === 'copy-only') copyOnly(p);
+      const act = b.dataset.action;
+      if (act === 'copy-open') copyOpen(b.dataset.platform);
+      else if (act === 'copy-only') copyOnly(b.dataset.platform);
+      else if (act === 'yt-go-api') { switchTab('api'); scrollToYtOAuth(); }
+      else if (act === 'yt-upload') startYtUpload();
     });
 
     /* 예약 · 내보내기 */
@@ -3300,6 +4095,30 @@
       renderApi();
       if (c.checked) toast(t('keyToggleOnToast'));
     });
+    /* v1.3 — YouTube OAuth: 클라이언트 ID 저장/삭제 · Google 계정 연결/해제 */
+    els.apiGrid.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-yt-action]');
+      if (!b) return;
+      const act = b.dataset.ytAction;
+      if (act === 'save') ytSaveClientId(false);
+      else if (act === 'clear') ytClearClientId();
+      else if (act === 'connect') ytConnect();
+      else if (act === 'disconnect') ytDisconnect(false);
+    });
+    els.apiGrid.addEventListener('input', (e) => {
+      if (e.target && e.target.id === 'ytClientId') {
+        setYtClientErr('');
+        const chip = $('ytClientSaved');
+        if (chip) chip.hidden = !(state.ytClientId && String(e.target.value || '').trim() === state.ytClientId);
+      }
+    });
+    els.apiGrid.addEventListener('keydown', (e) => {
+      if (e.target && e.target.id === 'ytClientId' && e.key === 'Enter') { e.preventDefault(); ytSaveClientId(false); }
+    });
+    els.apiGrid.addEventListener('error', (e) => {
+      const tgt = e.target;
+      if (tgt && tgt.classList && tgt.classList.contains('yt-conn-thumb')) tgt.style.visibility = 'hidden';
+    }, true);
     els.btnCopyEnv.addEventListener('click', async () => {
       const ok = await copyText(buildEnvTemplate());
       toast(ok ? t('envCopiedToast') : t('copyFailToast'));
@@ -3333,6 +4152,7 @@
     };
 
     loadState();
+    ytToken = loadYtToken();
     bindEvents();
     updateStaticTexts();
 
