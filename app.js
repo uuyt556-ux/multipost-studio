@@ -15,13 +15,20 @@
   const STORAGE_KEY = 'multipost_studio_v1';
   const PLATFORM_IDS = ['youtube', 'instagram', 'tiktok', 'x', 'threads'];
 
+  /* v1.2.1 — 플랫폼 배지: YouTube·TikTok은 글자(YT·TT) 대신 실제 로고 SVG를 인라인으로 표시 (외부 CDN 없음) */
+  const TT_NOTE_PATH = 'M15.6 3.5c.4 2 1.8 3.4 3.9 3.7v2.7c-1.5 0-2.8-.5-3.9-1.3v5.7a5.4 5.4 0 1 1-5.4-5.4c.35 0 .7.03 1.05.1v2.75a2.65 2.65 0 1 0 1.85 2.55V3.5h2.5z';
+  const PM_SVG = {
+    youtube: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.6 7.2l7.2 4.8-7.2 4.8z" fill="#fff"/></svg>',
+    tiktok: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${TT_NOTE_PATH}" fill="#25F4EE" transform="translate(-1.4 -1.1)"/><path d="${TT_NOTE_PATH}" fill="#FE2C55" transform="translate(1.4 1.1)"/><path d="${TT_NOTE_PATH}" fill="#fff"/></svg>`
+  };
   const PLATFORM_META = {
-    youtube: { name: 'YouTube Shorts', mark: 'pm-youtube', markText: 'YT', color: '#ef4444' },
+    youtube: { name: 'YouTube Shorts', mark: 'pm-youtube', markText: 'YT', svg: PM_SVG.youtube, color: '#ef4444' },
     instagram: { name: 'Instagram Reels', mark: 'pm-instagram', markText: 'IG', color: '#dd2a7b' },
-    tiktok: { name: 'TikTok', mark: 'pm-tiktok', markText: 'TT', color: '#111827' },
+    tiktok: { name: 'TikTok', mark: 'pm-tiktok', markText: 'TT', svg: PM_SVG.tiktok, color: '#111827' },
     x: { name: 'X (Twitter)', mark: 'pm-x', markText: 'X', color: '#0f172a' },
     threads: { name: 'Threads', mark: 'pm-threads', markText: '@', color: '#111827' }
   };
+  function markInner(m) { return m.svg || esc(m.markText); }
 
   const UPLOAD_STATIC = {
     youtube: 'https://www.youtube.com/upload',
@@ -1116,6 +1123,11 @@
   function sanitize(text) {
     let out = String(text == null ? '' : text);
     for (const b of BANNED) out = out.replace(b.re, b.replace);
+    /* v1.2.1 — 조사 보정: 받침 없는 말(또는 ㄹ 받침) 뒤 '으로'는 '로'로 (예: 예측으로 → 이야기으로 → 이야기로) */
+    out = out.replace(/([가-힣])으로/g, (m, ch) => {
+      const jong = (ch.charCodeAt(0) - 0xAC00) % 28;
+      return (jong === 0 || jong === 8) ? ch + '로' : m;
+    });
     return out;
   }
 
@@ -1235,11 +1247,11 @@
     return w;
   }
 
-  function fitX(title, desc, link, tags) {
+  function fitX(title, desc, link, tags, tail) {
     let tt = title;
     let dd = desc.replace(/([.!?。])\s+/g, '$1 ').trim();
     const d0 = dd;
-    const build = () => [tt, dd, [link, tags].filter(Boolean).join(' ')].filter(Boolean).join('\n');
+    const build = () => [tt, dd, [link, tags].filter(Boolean).join(' '), tail].filter(Boolean).join('\n');
     const fits = (s) => xWeighted(s) <= 280 && chars(s).length <= 140;
     let text = build();
     while (!fits(text) && chars(dd).length > 0) {
@@ -1256,9 +1268,9 @@
   }
 
   /* v1.1 — 분석에서 적용된 플랫폼은 그 플랫폼만 맞춤 훅/해시태그 5개로 대체. 적용 안 된 플랫폼은 v1.0 공통 규칙 그대로. */
-  function fitXHook(hook, link, tags, rawGuide) {
+  function fitXHook(hook, link, tags, rawGuide, tail) {
     let hh = String(hook || '');
-    const build = () => [hh, link, tags].filter(Boolean).join('\n');
+    const build = () => [hh, link, tags, tail].filter(Boolean).join('\n');
     const fits = (s) => xWeighted(s) <= 280 && (!rawGuide || chars(s).length <= 140);
     let text = build();
     while (!fits(text) && chars(hh).length > 0) { hh = chars(hh).slice(0, -1).join(''); text = build(); }
@@ -1273,6 +1285,9 @@
     const link = String(form.link || '').trim();
     const ko = state.lang === 'ko';
     const disclaimer = brand.isLotto ? (ko ? '\n\n※ 재미로 보는 참고용 콘텐츠입니다.' : '\n\n※ For fun only — not betting advice.') : '';
+    /* v1.2.1 — X(가중 280·원문 140 한도)는 짧은 1줄 면책, Threads는 전체 문구 */
+    const xDisclaimer = brand.isLotto ? (ko ? '※ 재미·참고용' : '※ Just for fun') : '';
+    const thDisclaimer = disclaimer;
 
     /* v1.1 — 플랫폼별 맞춤 제목/훅 + 해시태그 5개 오버라이드 (분석 → 적용 시) */
     const ov = (p) => {
@@ -1330,10 +1345,10 @@
     let xBody;
     if (ox) {
       const xt = ovTags('x', ox) || brand.x2.slice(0, 2);
-      xBody = fitXHook(sanitize(ox.hook), link, tagString(xt), xt.length <= 2);
+      xBody = fitXHook(sanitize(ox.hook), link, tagString(xt), xt.length <= 2, xDisclaimer);
     } else {
       const xTags = tagString(brand.x2.slice(0, 2));
-      xBody = fitX(title, desc, link, xTags);
+      xBody = fitX(title, desc, link, xTags, xDisclaimer);
     }
 
     /* ── Threads ── */
@@ -1341,7 +1356,7 @@
     if (oth) {
       const thTagList = ovTags('threads', oth) || [brand.topic.replace(/^#/, '')];
       let thHook = sanitize(oth.hook);
-      const buildTh2 = () => `${thHook}\n\n${link ? '👉 ' + link : ''}\n\n${tagString(thTagList)}`.replace(/\n{3,}/g, '\n\n').trim();
+      const buildTh2 = () => `${thHook}${thDisclaimer}\n\n${link ? '👉 ' + link : ''}\n\n${tagString(thTagList)}`.replace(/\n{3,}/g, '\n\n').trim();
       thBody = buildTh2();
       while (chars(thBody).length > 500 && chars(thHook).length > 0) {
         thHook = chars(thHook).slice(0, -1).join('');
@@ -1353,7 +1368,7 @@
       const thAsk = ko ? '어떻게 생각하세요? 댓글로 알려 주세요 💬' : 'What do you think? Tell us in the comments 💬';
       const thTitle = truncateChars(title, 60);
       let thDesc = desc;
-      const buildTh = () => `${thOpen}\n${thTitle}\n\n${thDesc}\n\n${link ? '👉 ' + link : ''}\n\n${thAsk}\n${brand.topic}`.replace(/\n{3,}/g, '\n\n').trim();
+      const buildTh = () => `${thOpen}\n${thTitle}\n\n${thDesc}${thDisclaimer}\n\n${link ? '👉 ' + link : ''}\n\n${thAsk}\n${brand.topic}`.replace(/\n{3,}/g, '\n\n').trim();
       thBody = buildTh();
       while (chars(thBody).length > 500 && chars(thDesc).length > 0) {
         thDesc = chars(thDesc).slice(0, -1).join('');
@@ -1581,7 +1596,7 @@
       const m = PLATFORM_META[r.id];
       const badge = r.level === 'ok' ? 'badgeOk' : r.level === 'warn' ? 'badgeWarn' : 'badgeFail';
       return `<div class="diag-row" data-platform="${r.id}" data-level="${r.level}">
-        <span class="diag-name"><span class="pmark ${m.mark}">${m.markText}</span>${esc(m.name)}</span>
+        <span class="diag-name"><span class="pmark ${m.mark}">${markInner(m)}</span>${esc(m.name)}</span>
         <span class="diag-items">${r.items.map((i) => `<span class="dchip ${i.level}">${i.icon} ${esc(i.text)}</span>`).join('')}</span>
         <span class="dbadge ${r.level}">${esc(t(badge))}</span>
       </div>`;
@@ -2073,7 +2088,7 @@
     const hookField = `<textarea id="an-hook-${p}" class="an-hook" rows="${p === 'youtube' || p === 'x' ? 2 : 3}" data-action="an-hook" data-platform="${p}" spellcheck="false">${esc(pl.hook)}</textarea>`;
     return `<article class="an-card${isApplied ? ' applied' : ''}" id="an-card-${p}" data-platform="${p}">
       <div class="an-card-head">
-        <span class="pmark ${m.mark}">${m.markText}</span>
+        <span class="pmark ${m.mark}">${markInner(m)}</span>
         <div class="an-card-title">
           <span class="an-name">${esc(m.name)}</span>
           <span class="an-focus">${esc(t(AN_FOCUS_KEY[p]))}</span>
@@ -2375,7 +2390,7 @@
       return `<article class="editor-card ${on ? '' : 'off'}" id="ed-${p}" data-platform="${p}">
         <div class="editor-head">
           <div class="editor-title">
-            <span class="pmark ${m.mark}">${m.markText}</span>
+            <span class="pmark ${m.mark}">${markInner(m)}</span>
             <div class="editor-title-text">
               <span class="editor-name">${esc(m.name)}</span>
               <span class="editor-note">${esc(t(editorNoteKey(p)))}</span>
@@ -2499,7 +2514,7 @@
       const on = !!state.enabled[p];
       return `<article class="pv-card ${on ? '' : 'off'}" data-platform="${p}" id="pv-${p}">
         <div class="pv-head">
-          <span class="pmark ${m.mark}">${m.markText}</span>
+          <span class="pmark ${m.mark}">${markInner(m)}</span>
           <span class="pv-name">${esc(m.name)}</span>
           <label class="switch" title="${esc(t('toggleAria'))}"><input type="checkbox" data-action="toggle" data-platform="${p}" ${on ? 'checked' : ''} aria-label="${esc(m.name)} ${esc(t('toggleAria'))}"><span></span></label>
         </div>
@@ -2803,7 +2818,7 @@
         ${dayEntries.map((e) => {
           const m = PLATFORM_META[e.platform] || PLATFORM_META.youtube;
           return `<div class="week-chip" style="--pc:${m.color}">
-            <div class="wc-top"><span class="pmark ${m.mark}" style="width:16px;height:16px;border-radius:5px;font-size:7px">${m.markText}</span><span class="wc-time">${esc(String(e.datetime).slice(11, 16))}</span></div>
+            <div class="wc-top"><span class="pmark ${m.mark}" style="width:16px;height:16px;border-radius:5px;font-size:7px">${markInner(m)}</span><span class="wc-time">${esc(String(e.datetime).slice(11, 16))}</span></div>
             <div class="wc-title">${esc(e.title)}</div>
             <div class="wc-status st-${esc(e.status)}">${esc(t(STATUS_KEY[e.status] || 'stDraft'))}</div>
           </div>`;
@@ -2817,7 +2832,7 @@
       const statusOpts = ['scheduled', 'draft', 'api_pending'].map((s) => `<option value="${s}" ${e.status === s ? 'selected' : ''}>${esc(t(STATUS_KEY[s]))}</option>`).join('');
       const cap = e.caption ? String(e.caption).replace(/\s+/g, ' ').trim() : '';
       return `<article class="queue-item" data-id="${esc(e.id)}">
-        <span class="pmark ${m.mark}">${m.markText}</span>
+        <span class="pmark ${m.mark}">${markInner(m)}</span>
         <div class="qi-main">
           <div class="qi-title">${esc(e.title)}</div>
           <div class="qi-meta"><span>${esc(formatDateTime(e.datetime))}</span><span>·</span><span>${esc(m.name)}</span>${e.videoName ? `<span>·</span><span>${esc(e.videoName)}</span>` : ''}</div>
@@ -2845,7 +2860,7 @@
       const isSet = !!state.apiKeysSet[p];
       return `<article class="api-card" data-platform="${p}">
         <div class="api-top">
-          <span class="pmark ${m.mark}">${m.markText}</span>
+          <span class="pmark ${m.mark}">${markInner(m)}</span>
           <div class="api-title">
             <div class="api-name">${esc(m.name)}</div>
             <div class="api-api-name">${esc(meta.apiName)}</div>

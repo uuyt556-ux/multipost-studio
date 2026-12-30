@@ -630,9 +630,10 @@ a:focus-visible,
   letter-spacing: -0.02em;
   line-height: 1;
 }
-.pm-youtube { background: #ef4444; }
+.pmark svg { width: 100%; height: 100%; display: block; }
+.pm-youtube { background: #ff0033; }
 .pm-instagram { background: linear-gradient(135deg, #f58529, #dd2a7b 55%, #8134af); }
-.pm-tiktok { background: #111827; }
+.pm-tiktok { background: #0b0b12; }
 .pm-x { background: #0f172a; }
 .pm-threads { background: #111827; font-size: 13px; }
 
@@ -1933,11 +1934,11 @@ html.intro-skip .intro { display: none !important; }
 .intro-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 .ip-ic { width: 15px; height: 15px; border-radius: 4.5px; display: inline-flex; align-items: center; justify-content: center; flex: none; overflow: hidden; }
 .ip-ic svg { width: 100%; height: 100%; display: block; }
-.ip-ic.yt { background: #fff; }
+.ip-ic.yt { background: #ff0033; }
 .ip-ic.ig { background: radial-gradient(circle at 28% 108%, #ffd776 0 16%, #f58529 30%, #dd2a7b 56%, #8134af 80%, #515bd4 100%); }
 .ip-ic.ig svg { width: 11px; height: 11px; }
 .ip-ic.tt { background: #0b0b12; }
-.ip-ic.tt svg { width: 11px; height: 11px; }
+.ip-ic.tt svg { width: 13px; height: 13px; }
 .ip-ic.x { background: #0b0b12; }
 .ip-ic.x svg { width: 9px; height: 9px; }
 .ip-ic.th { background: #0b0b12; }
@@ -2021,7 +2022,8 @@ html.intro-skip .intro { display: none !important; }
   .intro-pill { font-size: 12.5px; padding: 6px 12px 6px 7px; gap: 6px; }
   .intro-pill.icon-only { padding: 6px; }
   .ip-ic { width: 19px; height: 19px; border-radius: 6px; }
-  .ip-ic.ig svg, .ip-ic.tt svg { width: 14px; height: 14px; }
+  .ip-ic.ig svg { width: 14px; height: 14px; }
+  .ip-ic.tt svg { width: 16px; height: 16px; }
   .ip-ic.x svg { width: 11px; height: 11px; }
   .ip-glyph { font-size: 12px; }
   .intro-bottom { gap: 16px; }
