@@ -15,15 +15,16 @@
   const STORAGE_KEY = 'multipost_studio_v1';
   const PLATFORM_IDS = ['youtube', 'instagram', 'tiktok', 'x', 'threads'];
 
-  /* v1.2.1 — 플랫폼 배지: YouTube·TikTok은 글자(YT·TT) 대신 실제 로고 SVG를 인라인으로 표시 (외부 CDN 없음) */
+  /* v1.2.1 — 플랫폼 배지: YouTube·TikTok·Instagram은 글자(YT·TT·IG) 대신 실제 로고 SVG를 인라인으로 표시 (외부 CDN 없음) */
   const TT_NOTE_PATH = 'M15.6 3.5c.4 2 1.8 3.4 3.9 3.7v2.7c-1.5 0-2.8-.5-3.9-1.3v5.7a5.4 5.4 0 1 1-5.4-5.4c.35 0 .7.03 1.05.1v2.75a2.65 2.65 0 1 0 1.85 2.55V3.5h2.5z';
   const PM_SVG = {
     youtube: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.6 7.2l7.2 4.8-7.2 4.8z" fill="#fff"/></svg>',
+    instagram: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="5"/><circle cx="12" cy="12" r="3.5"/><circle cx="17" cy="7" r="1.15" fill="#fff" stroke="none"/></svg>',
     tiktok: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${TT_NOTE_PATH}" fill="#25F4EE" transform="translate(-1.4 -1.1)"/><path d="${TT_NOTE_PATH}" fill="#FE2C55" transform="translate(1.4 1.1)"/><path d="${TT_NOTE_PATH}" fill="#fff"/></svg>`
   };
   const PLATFORM_META = {
     youtube: { name: 'YouTube Shorts', mark: 'pm-youtube', markText: 'YT', svg: PM_SVG.youtube, color: '#ef4444' },
-    instagram: { name: 'Instagram Reels', mark: 'pm-instagram', markText: 'IG', color: '#dd2a7b' },
+    instagram: { name: 'Instagram Reels', mark: 'pm-instagram', markText: 'IG', svg: PM_SVG.instagram, color: '#dd2a7b' },
     tiktok: { name: 'TikTok', mark: 'pm-tiktok', markText: 'TT', svg: PM_SVG.tiktok, color: '#111827' },
     x: { name: 'X (Twitter)', mark: 'pm-x', markText: 'X', color: '#0f172a' },
     threads: { name: 'Threads', mark: 'pm-threads', markText: '@', color: '#111827' }
